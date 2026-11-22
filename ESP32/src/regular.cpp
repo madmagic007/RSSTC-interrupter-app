@@ -8,7 +8,7 @@ static constexpr uint8_t PIN_OUTPUT = 14;
 static constexpr uint8_t PIN_UVLO = 20;
 static constexpr uint8_t PIN_OCP = 19;
 
-static NumberCapability pulseWidthUS("Pulse width", 30, 0, 200, &PulseGenerator::setOnTimeUs);
+static NumberCapability pulseWidthUS("Pulse width", 0, 0, 200, &PulseGenerator::setOnTimeUs);
 static NumberCapability beatsPerSecond("BPS", 16, PulseGenerator::MIN_BPS, 1000, &PulseGenerator::setBps);
 static NumberTelemetry uvloTripCount("UVLO trip count");
 static NumberTelemetry ocpTripCount("OCP trip count");

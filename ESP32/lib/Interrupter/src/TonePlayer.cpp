@@ -58,6 +58,7 @@ bool TonePlayer::startPlayingSequence(const ToneDataEntry* sequence, u32_t len) 
 
     timerWrite(sequenceTimer, 0);
     timerAlarm(sequenceTimer, sequenceDelayUS, false, 0);
+    timerStart(sequenceTimer);
     portEXIT_CRITICAL(&sequenceMux);
     return true;
 }
@@ -82,6 +83,7 @@ void TonePlayer::resumePlayingSequence() {
         sequencePaused = false;
         timerWrite(sequenceTimer, 0);
         timerAlarm(sequenceTimer, sequenceDelayUS, false, 0);
+        timerStart(sequenceTimer);
     }
     portEXIT_CRITICAL(&sequenceMux);
 }
@@ -205,8 +207,6 @@ void IRAM_ATTR TonePlayer::handleGpio() {
 
         timerWrite(gpioTimer, 0);
         timerAlarm(gpioTimer, onTimeUS, false, 0);
-
-        //pendingPulses = pendingPulses - 1;
     } else {
         GPIO.out_w1tc.val = outputPinMask;
         gpioState = false;

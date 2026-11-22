@@ -9,7 +9,7 @@
 
 #include <vector>
 
-#define OUTPUT_PIN 18
+#define OUTPUT_PIN 14
 
 static TonePlayer tonePlayer(OUTPUT_PIN);
 static TrackStore trackStore;
@@ -119,7 +119,6 @@ void setup() {
     digitalWrite(OUTPUT_PIN, LOW);
 
     Serial.begin(115200);
-    delay(5000);
 
     bool trackStoreReady = trackStore.begin();
     if (!trackStoreReady) {
