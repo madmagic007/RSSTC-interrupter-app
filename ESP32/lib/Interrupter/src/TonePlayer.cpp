@@ -273,8 +273,6 @@ void IRAM_ATTR TonePlayer::handleGpio() {
 
         timerWrite(gpioTimer, 0);
         timerAlarm(gpioTimer, onTimeUS, false, 0);
-
-        //pendingPulses = pendingPulses - 1;
     } else {
         GPIO.out_w1tc.val = outputPinMask;
         gpioState = false;
