@@ -8,6 +8,7 @@ public:
                      void* context = nullptr);
 
     bool validate(uint32_t candidate) const override;
+    bool isMomentary() const override;
 
 protected:
     uint32_t normalizeValue(uint32_t candidate) const override;

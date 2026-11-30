@@ -39,6 +39,12 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
     private final List<ControlEntry> capabilityEntries = new ArrayList<>();
     private final Map<String, TelemetryEntry> telemetry = new LinkedHashMap<>();
     private final List<TelemetryEntry> telemetryEntries = new ArrayList<>();
+    private final Map<String, ControlEntry> stagedCapabilities = new LinkedHashMap<>();
+    private final List<ControlEntry> stagedCapabilityEntries = new ArrayList<>();
+    private final Map<String, TelemetryEntry> stagedTelemetry = new LinkedHashMap<>();
+    private final List<TelemetryEntry> stagedTelemetryEntries = new ArrayList<>();
+    private String stagedCapabilityModule;
+    private String stagedTelemetryModule;
     private volatile UiListener uiListener;
     private volatile String connectedDeviceName;
     private String connectedDeviceAddress;
@@ -101,42 +107,88 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
         mainHandler.post(() -> {
             if (BLEManager.CAPS_DEFS_UUID.equals(uuid)) {
                 if (data.optBoolean("definitions_complete")) {
-                    capabilityDefinitionsComplete = true;
+                    if ("module".equals(data.optString("scope"))) {
+                        String module = data.optString("module", "");
+                        if (module.equals(stagedCapabilityModule)) {
+                            replaceModuleCapabilities();
+                            stagedCapabilityModule = null;
+                            capabilityDefinitionsComplete = true;
+                        }
+                    } else if (!data.has("scope")) {
+                        capabilityDefinitionsComplete = true;
+                    }
                     onDefinitionCompletionChanged();
                     return;
                 }
 
-                String name = data.optString("name");
-                if (capabilities.containsKey(name)) return;
+                if ("begin".equals(data.optString("snapshot")) &&
+                        "module".equals(data.optString("scope"))) {
+                    stagedCapabilities.clear();
+                    stagedCapabilityEntries.clear();
+                    stagedCapabilityModule = data.optString("module", "");
+                    return;
+                }
+                if ("begin".equals(data.optString("snapshot")) &&
+                        "system".equals(data.optString("scope"))) {
+                    capabilityDefinitionsComplete = false;
+                    telemetryDefinitionsComplete = false;
+                    return;
+                }
 
                 try {
                     ControlEntry capability = ControlEntry.create(data);
                     if (capability == null) return;
 
-                    capabilities.put(name, capability);
-                    capabilityEntries.add(capability);
+                    if ("module".equals(capability.scope)) {
+                        if (stagedCapabilityModule == null ||
+                                !stagedCapabilityModule.equals(capability.module)) return;
+                        stagedCapabilities.put(capability.id, capability);
+                        stagedCapabilityEntries.add(capability);
+                    } else {
+                        putCapability(capability);
+                        UiListener listener = uiListener;
+                        if (listener != null) listener.onCapabilitiesChanged();
+                    }
                 } catch (JSONException e) {
                     Log.e("BLE", "Failed to parse capability definition", e);
                     return;
                 }
-                UiListener listener = uiListener;
-                if (listener != null) {
-                    listener.onCapabilitiesChanged();
-                }
             } else if (BLEManager.DEVICE_REPOTS_UUID.equals(uuid)) {
-                String name = data.optString("name");
-                ControlEntry capability = capabilities.get(name);
+                String id = data.optString("id", data.optString("name"));
+                ControlEntry capability = capabilities.get(id);
                 if (capability == null) return;
 
                 capability.setValue(data.optInt("value"));
                 UiListener listener = uiListener;
                 if (listener != null) {
-                    listener.onCapabilityValueChanged(name);
+                    listener.onCapabilityValueChanged(id);
                 }
             } else if (BLEManager.TELEMETRY_DEFS_UUIDS.equals(uuid)) {
                 if (data.optBoolean("definitions_complete")) {
-                    telemetryDefinitionsComplete = true;
+                    if ("module".equals(data.optString("scope"))) {
+                        String module = data.optString("module", "");
+                        if (module.equals(stagedTelemetryModule)) {
+                            replaceModuleTelemetry();
+                            stagedTelemetryModule = null;
+                            telemetryDefinitionsComplete = true;
+                        }
+                    } else if (!data.has("scope")) {
+                        telemetryDefinitionsComplete = true;
+                    }
                     onDefinitionCompletionChanged();
+                    return;
+                }
+
+                if ("begin".equals(data.optString("snapshot")) &&
+                        "module".equals(data.optString("scope"))) {
+                    stagedTelemetry.clear();
+                    stagedTelemetryEntries.clear();
+                    stagedTelemetryModule = data.optString("module", "");
+                    return;
+                }
+                if ("begin".equals(data.optString("snapshot")) &&
+                        "system".equals(data.optString("scope"))) {
+                    telemetryDefinitionsComplete = false;
                     return;
                 }
 
@@ -147,33 +199,72 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
                     Log.e("BLE", "Failed to parse telemetry definition", e);
                     return;
                 }
-                String name = entry.name;
-                if (telemetry.containsKey(name)) return;
-
-                telemetry.put(name, entry);
-                telemetryEntries.add(entry);
-
-                UiListener listener = uiListener;
-                if (listener != null) {
-                    listener.onTelemetryChanged();
+                if ("module".equals(entry.scope)) {
+                    if (stagedTelemetryModule == null ||
+                            !stagedTelemetryModule.equals(entry.module)) return;
+                    stagedTelemetry.put(entry.id, entry);
+                    stagedTelemetryEntries.add(entry);
+                } else {
+                    putTelemetry(entry);
+                    UiListener listener = uiListener;
+                    if (listener != null) listener.onTelemetryChanged();
                 }
             } else if (BLEManager.TELEMETRY_UPDATES_UUID.equals(uuid)) {
-                String name = data.optString("name");
-                TelemetryEntry entry = telemetry.get(name);
+                String id = data.optString("id", data.optString("name"));
+                TelemetryEntry entry = telemetry.get(id);
                 if (entry == null) return;
 
                 try {
                     entry.setValue(data);
                 } catch (JSONException e) {
-                    Log.e("BLE", "Failed to parse telemetry update for " + name, e);
+                    Log.e("BLE", "Failed to parse telemetry update for " + id, e);
                     return;
                 }
                 UiListener listener = uiListener;
                 if (listener != null) {
-                    listener.onTelemetryValueChanged(name);
+                    listener.onTelemetryValueChanged(id);
                 }
             }
+
         });
+    }
+
+    private void putCapability(ControlEntry entry) {
+        ControlEntry previous = capabilities.put(entry.id, entry);
+        if (previous != null) capabilityEntries.remove(previous);
+        capabilityEntries.add(entry);
+    }
+
+    private void replaceModuleCapabilities() {
+        capabilityEntries.removeIf(entry -> "module".equals(entry.scope));
+        capabilities.values().removeIf(entry -> "module".equals(entry.scope));
+        for (ControlEntry entry : stagedCapabilityEntries) {
+            capabilities.put(entry.id, entry);
+            capabilityEntries.add(entry);
+        }
+        stagedCapabilities.clear();
+        stagedCapabilityEntries.clear();
+        UiListener listener = uiListener;
+        if (listener != null) listener.onCapabilitiesChanged();
+    }
+
+    private void putTelemetry(TelemetryEntry entry) {
+        TelemetryEntry previous = telemetry.put(entry.id, entry);
+        if (previous != null) telemetryEntries.remove(previous);
+        telemetryEntries.add(entry);
+    }
+
+    private void replaceModuleTelemetry() {
+        telemetryEntries.removeIf(entry -> "module".equals(entry.scope));
+        telemetry.values().removeIf(entry -> "module".equals(entry.scope));
+        for (TelemetryEntry entry : stagedTelemetryEntries) {
+            telemetry.put(entry.id, entry);
+            telemetryEntries.add(entry);
+        }
+        stagedTelemetry.clear();
+        stagedTelemetryEntries.clear();
+        UiListener listener = uiListener;
+        if (listener != null) listener.onTelemetryChanged();
     }
 
     private boolean areAllDefinitionsComplete() {
@@ -213,6 +304,12 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
                 capabilityEntries.clear();
                 telemetry.clear();
                 telemetryEntries.clear();
+                stagedCapabilities.clear();
+                stagedCapabilityEntries.clear();
+                stagedTelemetry.clear();
+                stagedTelemetryEntries.clear();
+                stagedCapabilityModule = null;
+                stagedTelemetryModule = null;
                 capabilityDefinitionsComplete = false;
                 telemetryDefinitionsComplete = false;
             }

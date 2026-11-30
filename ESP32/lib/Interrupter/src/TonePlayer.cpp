@@ -2,11 +2,31 @@
 
 TonePlayer::TonePlayer(u8_t outputPin) {
     outputPinMask = 1UL << outputPin;
+}
+
+bool TonePlayer::begin() {
+    if (sequenceTimer != nullptr && gpioTimer != nullptr &&
+        mcpwmTimers[0] != nullptr && mcpwmTimers[1] != nullptr &&
+        mcpwmTimers[2] != nullptr) {
+        return true;
+    }
+
+    if ((sequenceTimer != nullptr || gpioTimer != nullptr ||
+         mcpwmTimers[0] != nullptr || mcpwmTimers[1] != nullptr ||
+         mcpwmTimers[2] != nullptr) &&
+        !end()) {
+        return false;
+    }
 
     sequenceTimer = timerBegin(1000000);
+    if (sequenceTimer == nullptr) return false;
     timerAttachInterrupt(sequenceTimer, &TonePlayer::handleSequence);
 
     gpioTimer = timerBegin(1000000);
+    if (gpioTimer == nullptr) {
+        end();
+        return false;
+    }
     timerAttachInterrupt(gpioTimer, &TonePlayer::handleGpio);
     timerStop(gpioTimer);
 
@@ -20,30 +40,75 @@ TonePlayer::TonePlayer(u8_t outputPin) {
         config.count_mode = MCPWM_TIMER_COUNT_MODE_UP;
         config.period_ticks = 1000;
 
-        ESP_ERROR_CHECK(mcpwm_new_timer(&config, &mcpwmTimers[i]));
+        if (mcpwm_new_timer(&config, &mcpwmTimers[i]) != ESP_OK) {
+            end();
+            return false;
+        }
 
         mcpwm_timer_event_callbacks_t callbacks = {};
         callbacks.on_full = onMcpwmTimer;
 
-        ESP_ERROR_CHECK(
-            mcpwm_timer_register_event_callbacks(
+        if (mcpwm_timer_register_event_callbacks(
                 mcpwmTimers[i],
                 &callbacks,
                 reinterpret_cast<void*>(static_cast<uintptr_t>(i))
-            )
-        );
+            ) != ESP_OK) {
+            end();
+            return false;
+        }
 
-        ESP_ERROR_CHECK(mcpwm_timer_enable(mcpwmTimers[i]));
+        if (mcpwm_timer_enable(mcpwmTimers[i]) != ESP_OK) {
+            end();
+            return false;
+        }
 
-        ESP_ERROR_CHECK(mcpwm_timer_start_stop(
+        if (mcpwm_timer_start_stop(
             mcpwmTimers[i],
             MCPWM_TIMER_START_NO_STOP
-        ));
+            ) != ESP_OK) {
+            end();
+            return false;
+        }
     }
+
+    return true;
+}
+
+bool TonePlayer::end() {
+    stopPlayingSequence();
+
+    bool success = true;
+    for (uint8_t i = 0; i < 3; i++) {
+        if (mcpwmTimers[i] == nullptr) continue;
+
+        if (mcpwm_timer_start_stop(
+                mcpwmTimers[i], MCPWM_TIMER_STOP_EMPTY) != ESP_OK) {
+            success = false;
+        }
+        if (mcpwm_timer_disable(mcpwmTimers[i]) != ESP_OK) {
+            success = false;
+        }
+        if (mcpwm_del_timer(mcpwmTimers[i]) == ESP_OK) {
+            mcpwmTimers[i] = nullptr;
+        } else {
+            success = false;
+        }
+    }
+
+    if (gpioTimer != nullptr) {
+        timerEnd(gpioTimer);
+        gpioTimer = nullptr;
+    }
+    if (sequenceTimer != nullptr) {
+        timerEnd(sequenceTimer);
+        sequenceTimer = nullptr;
+    }
+
+    return success;
 }
 
 bool TonePlayer::startPlayingSequence(const ToneDataEntry* sequence, u32_t len) {
-    if (sequence == nullptr || len == 0) return false;
+    if (sequenceTimer == nullptr || sequence == nullptr || len == 0) return false;
 
     stopPlayingSequence();
 
@@ -58,6 +123,7 @@ bool TonePlayer::startPlayingSequence(const ToneDataEntry* sequence, u32_t len) 
 
     timerWrite(sequenceTimer, 0);
     timerAlarm(sequenceTimer, sequenceDelayUS, false, 0);
+    timerStart(sequenceTimer);
     portEXIT_CRITICAL(&sequenceMux);
     return true;
 }
@@ -82,13 +148,16 @@ void TonePlayer::resumePlayingSequence() {
         sequencePaused = false;
         timerWrite(sequenceTimer, 0);
         timerAlarm(sequenceTimer, sequenceDelayUS, false, 0);
+        timerStart(sequenceTimer);
     }
     portEXIT_CRITICAL(&sequenceMux);
 }
 
 void TonePlayer::stopPlayingSequence() {
     portENTER_CRITICAL(&sequenceMux);
-    timerStop(sequenceTimer);
+    if (sequenceTimer != nullptr) {
+        timerStop(sequenceTimer);
+    }
     sequence = nullptr;
     sequenceLen = 0;
     sequencePos = 0;
@@ -122,7 +191,6 @@ void IRAM_ATTR TonePlayer::handleSequence() {
         portEXIT_CRITICAL_ISR(&sequenceMux);
         return;
     }
-
     ToneDataEntry& curEntry = nextEntry;
 
     setChannelFrequency(curEntry.channel, curEntry.freq);
@@ -236,7 +304,9 @@ void IRAM_ATTR TonePlayer::stopOutputFromISR(bool disableChannels) {
 }
 
 void IRAM_ATTR TonePlayer::resetOutputState(bool disableChannels) {
-    timerStop(gpioTimer);
+    if (gpioTimer != nullptr) {
+        timerStop(gpioTimer);
+    }
     GPIO.out_w1tc.val = outputPinMask;
     gpioState = false;
     gpioTimerRunning = false;

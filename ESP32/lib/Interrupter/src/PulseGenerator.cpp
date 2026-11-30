@@ -11,7 +11,8 @@ uint32_t PulseGenerator::pulseWidthToTicks(uint32_t onTimeUs) {
 
 bool PulseGenerator::setPulseEventCallbacks(PulseEventCallback onStart,
                                             PulseEventCallback onEnd) {
-    if (initialized || onStart == nullptr || onEnd == nullptr) {
+    if (initialized || timerHandle != nullptr || onStart == nullptr ||
+        onEnd == nullptr) {
         return false;
     }
 
@@ -79,15 +80,19 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
     if (mcpwm_new_timer(&timerConfig, &timer) != ESP_OK) {
         return false;
     }
+    timerHandle = timer;
 
     mcpwm_operator_config_t operatorConfig = {};
     operatorConfig.group_id = 0;
 
     if (mcpwm_new_operator(&operatorConfig, &oper) != ESP_OK) {
+        end();
         return false;
     }
+    operatorHandle = oper;
 
     if (mcpwm_operator_connect_timer(oper, timer) != ESP_OK) {
+        end();
         return false;
     }
 
@@ -95,15 +100,19 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
     comparatorConfig.flags.update_cmp_on_tez = true;
 
     if (mcpwm_new_comparator(oper, &comparatorConfig, &comparator) != ESP_OK) {
+        end();
         return false;
     }
+    comparatorHandle = comparator;
 
     mcpwm_generator_config_t generatorConfig = {};
     generatorConfig.gen_gpio_num = pin;
 
     if (mcpwm_new_generator(oper, &generatorConfig, &generator) != ESP_OK) {
+        end();
         return false;
     }
+    generatorHandle = generator;
 
     const mcpwm_generator_action_t startAction =
         pulseWidthTicks == 0 ? MCPWM_GEN_ACTION_LOW : MCPWM_GEN_ACTION_HIGH;
@@ -115,6 +124,7 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
             startAction
         )
     ) != ESP_OK) {
+        end();
         return false;
     }
 
@@ -126,10 +136,12 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
             MCPWM_GEN_ACTION_LOW
         )
     ) != ESP_OK) {
+        end();
         return false;
     }
 
     if (mcpwm_comparator_set_compare_value(comparator, pulseWidthTicks) != ESP_OK) {
+        end();
         return false;
     }
 
@@ -137,6 +149,7 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
         mcpwm_timer_event_callbacks_t timerCallbacks = {};
         timerCallbacks.on_empty = onTimerEmpty;
         if (mcpwm_timer_register_event_callbacks(timer, &timerCallbacks, nullptr) != ESP_OK) {
+            end();
             return false;
         }
 
@@ -144,13 +157,16 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
         comparatorCallbacks.on_reach = onComparatorReached;
         if (mcpwm_comparator_register_event_callbacks(
                 comparator, &comparatorCallbacks, nullptr) != ESP_OK) {
+            end();
             return false;
         }
     }
 
     if (mcpwm_timer_enable(timer) != ESP_OK) {
+        end();
         return false;
     }
+    timerEnabled = true;
 
     outputPin = pin;
     currentBps = bps;
@@ -164,13 +180,9 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
         mcpwm_timer_start_stop(timer, MCPWM_TIMER_START_NO_STOP) != ESP_OK) {
         initialized = false;
         outputEnabled = false;
+        end();
         return false;
     }
-
-    timerHandle = timer;
-    operatorHandle = oper;
-    comparatorHandle = comparator;
-    generatorHandle = generator;
 
     return true;
 }
@@ -234,6 +246,67 @@ bool PulseGenerator::disable() {
         return false;
     }
 
+    return true;
+}
+
+bool PulseGenerator::end() {
+    if (timerHandle == nullptr && operatorHandle == nullptr &&
+        comparatorHandle == nullptr && generatorHandle == nullptr) {
+        initialized = false;
+        outputEnabled = false;
+        timerEnabled = false;
+        pulseStartCallback = nullptr;
+        pulseEndCallback = nullptr;
+        return true;
+    }
+
+    if (initialized && outputEnabled && !disable()) {
+        return false;
+    }
+
+    auto timer = static_cast<mcpwm_timer_handle_t>(timerHandle);
+    auto generator = static_cast<mcpwm_gen_handle_t>(generatorHandle);
+    auto comparator = static_cast<mcpwm_cmpr_handle_t>(comparatorHandle);
+    auto oper = static_cast<mcpwm_oper_handle_t>(operatorHandle);
+
+    if (timer != nullptr && outputEnabled &&
+        mcpwm_timer_start_stop(timer, MCPWM_TIMER_STOP_EMPTY) != ESP_OK) {
+        return false;
+    }
+    if (generator != nullptr && mcpwm_del_generator(generator) != ESP_OK) {
+        return false;
+    }
+    generatorHandle = nullptr;
+    if (comparator != nullptr && mcpwm_del_comparator(comparator) != ESP_OK) {
+        return false;
+    }
+    comparatorHandle = nullptr;
+    if (oper != nullptr && mcpwm_del_operator(oper) != ESP_OK) {
+        return false;
+    }
+    operatorHandle = nullptr;
+    if (timer != nullptr && timerEnabled) {
+        if (mcpwm_timer_disable(timer) != ESP_OK) {
+            return false;
+        }
+        timerEnabled = false;
+    }
+    if (timer != nullptr && mcpwm_del_timer(timer) != ESP_OK) {
+        return false;
+    }
+
+    timerHandle = nullptr;
+    comparatorHandle = nullptr;
+    generatorHandle = nullptr;
+    operatorHandle = nullptr;
+    initialized = false;
+    outputEnabled = false;
+    timerEnabled = false;
+    currentBps = 0;
+    currentOnTimeUs = 0;
+    pulseStartCallback = nullptr;
+    pulseEndCallback = nullptr;
+    outputPin = -1;
     return true;
 }
 

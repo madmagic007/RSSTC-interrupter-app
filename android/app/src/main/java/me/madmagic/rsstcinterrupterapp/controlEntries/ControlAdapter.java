@@ -66,8 +66,8 @@ public class ControlAdapter extends BaseAdapter {
         return convertView;
     }
 
-    public void refreshVisibleEntry(String name, ListView listView) {
-        ControlEntry entry = map.get(name);
+    public void refreshVisibleEntry(String id, ListView listView) {
+        ControlEntry entry = map.get(id);
         if (entry == null) return;
 
         int firstVisiblePosition = listView.getFirstVisiblePosition();

@@ -9,10 +9,16 @@ public abstract class TelemetryEntry {
     protected static final int TYPE_STRING = 2;
 
     public final String name;
+    public final String id;
+    public final String scope;
+    public final String module;
     public final int type;
 
     protected TelemetryEntry(JSONObject definition, int type) throws JSONException {
         name = definition.getString("name");
+        id = definition.optString("id", name);
+        scope = definition.optString("scope", "system");
+        module = definition.optString("module", "");
         this.type = type;
         updateValue(definition);
     }

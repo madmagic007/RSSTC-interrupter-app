@@ -2,19 +2,53 @@
 #include "BLEEngine.h"
 
 bool CapabilityRegistry::registerCapability(Capability& capability) {
-    if (capability.name.isEmpty() || capabilities.count(capability.name) != 0 ||
+    return registerCapability(capability, "", true);
+}
+
+bool CapabilityRegistry::registerCapability(Capability& capability,
+                                            const String& moduleName) {
+    return registerCapability(capability, moduleName, false);
+}
+
+bool CapabilityRegistry::registerCapability(Capability& capability,
+                                            const String& moduleName,
+                                            bool system) {
+    if (capability.name.isEmpty() ||
+        (!system && moduleName.isEmpty()) ||
         !capability.validate(capability.value)) {
         return false;
     }
 
-    capabilities.emplace(capability.name, &capability);
+    const String identifier = system
+        ? String("system:") + capability.name
+        : String("module:") + moduleName + ":" + capability.name;
+    if (capabilities.count(identifier) != 0) {
+        return capabilities[identifier].capability == &capability;
+    }
+
+    capabilities.emplace(identifier, Registration{
+        &capability, identifier, system ? String() : moduleName});
     registrationOrder.push_back(&capability);
+    rebuildActiveList();
     return true;
 }
 
-Capability* CapabilityRegistry::find(const String& name) {
-    const auto it = capabilities.find(name);
-    return it == capabilities.end() ? nullptr : it->second;
+Capability* CapabilityRegistry::find(const String& id) {
+    auto it = capabilities.find(id);
+    if (it != capabilities.end() &&
+        !it->second.module.isEmpty() &&
+        it->second.module != activeModuleName) {
+        return nullptr;
+    }
+    if (it == capabilities.end()) {
+        const String systemId = String("system:") + id;
+        it = capabilities.find(systemId);
+    }
+    if (it == capabilities.end() && !activeModuleName.isEmpty()) {
+        it = capabilities.find(
+            String("module:") + activeModuleName + ":" + id);
+    }
+    return it == capabilities.end() ? nullptr : it->second.capability;
 }
 
 bool CapabilityRegistry::setValue(Capability& capability, uint32_t value) {
@@ -23,7 +57,7 @@ bool CapabilityRegistry::setValue(Capability& capability, uint32_t value) {
 
 bool CapabilityRegistry::isRegistered(const Capability& capability) {
     for (const auto& entry : capabilities) {
-        if (entry.second == &capability) {
+        if (entry.second.capability == &capability) {
             return true;
         }
     }
@@ -37,6 +71,17 @@ bool CapabilityRegistry::applyValue(Capability& capability, uint32_t value,
     value = capability.normalizeValue(value);
     if (!capability.validate(value)) {
         return false;
+    }
+
+    if (capability.isMomentary()) {
+        if (value == 0) {
+            return true;
+        }
+
+        capability.value = value;
+        capability.invokeChangeCallback();
+        capability.value = 0;
+        return true;
     }
 
     if (runBeforeChange && beforeChangeCallback != nullptr) {
@@ -83,7 +128,78 @@ void CapabilityRegistry::setChangeCallback(ChangeCallback callback, void* contex
 }
 
 const CapabilityRegistry::List& CapabilityRegistry::all() {
-    return registrationOrder;
+    return activeCapabilities;
+}
+
+void CapabilityRegistry::setActiveModule(const String& moduleName) {
+    activeModuleName = moduleName;
+    rebuildActiveList();
+}
+
+const String& CapabilityRegistry::activeModule() {
+    return activeModuleName;
+}
+
+void CapabilityRegistry::resetModule(const String& moduleName) {
+    for (const auto& entry : capabilities) {
+        const Registration& registration = entry.second;
+        if (registration.module == moduleName) {
+            Capability* capability = registration.capability;
+            const bool changed = capability->value != capability->defaultValue;
+            capability->setValue(capability->defaultValue, false);
+            if (changed && !capability->isMomentary()) {
+                capability->invokeChangeCallback();
+            }
+        }
+    }
+}
+
+String CapabilityRegistry::id(const Capability& capability) {
+    for (const auto& entry : capabilities) {
+        if (entry.second.capability == &capability) {
+            return entry.second.id;
+        }
+    }
+    return "";
+}
+
+String CapabilityRegistry::scope(const Capability& capability) {
+    for (const auto& entry : capabilities) {
+        if (entry.second.capability == &capability) {
+            return entry.second.module.isEmpty() ? "system" : "module";
+        }
+    }
+    return "";
+}
+
+String CapabilityRegistry::module(const Capability& capability) {
+    for (const auto& entry : capabilities) {
+        if (entry.second.capability == &capability) {
+            return entry.second.module;
+        }
+    }
+    return "";
+}
+
+String CapabilityRegistry::definitionJson(const Capability& capability) {
+    return capability.getDefinitionJson(
+        id(capability), scope(capability), module(capability));
+}
+
+String CapabilityRegistry::valueJson(const Capability& capability) {
+    return capability.getValueJson(
+        id(capability), scope(capability), module(capability));
+}
+
+void CapabilityRegistry::rebuildActiveList() {
+    activeCapabilities.clear();
+    for (const auto& entry : capabilities) {
+        const Registration& registration = entry.second;
+        if (registration.module.isEmpty() ||
+            registration.module == activeModuleName) {
+            activeCapabilities.push_back(registration.capability);
+        }
+    }
 }
 
 bool CapabilityRegistry::applyIncomingJson(const String& json) {

@@ -12,6 +12,15 @@ bool Interrupter::registerGpioInterrupt(uint8_t pin, int mode, InterruptCallback
     return true;
 }
 
+bool Interrupter::unregisterGpioInterrupt(uint8_t pin) {
+    if (digitalPinToInterrupt(pin) == NOT_AN_INTERRUPT) {
+        return false;
+    }
+
+    detachInterrupt(digitalPinToInterrupt(pin));
+    return true;
+}
+
 bool Interrupter::registerTimer(uint32_t frequencyHz, InterruptCallback callback) {
     if (timer != nullptr || frequencyHz == 0 || callback == nullptr) {
         return false;

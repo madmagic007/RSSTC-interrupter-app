@@ -21,13 +21,18 @@ class BLEEngine {
         static void initBLE(const String& name);
 
         static bool registerCapability(Capability& capability);
+        static bool registerCapability(Capability& capability,
+                                       const String& moduleName);
         static void reportCapabilityDefinitions();
         static void reportCapability(const Capability& capability);
 
         static bool registerTelemetry(const Telemetry& telemetry);
+        static bool registerTelemetry(const Telemetry& telemetry,
+                                      const String& moduleName);
         static void reportTelemetryDefinitions();
         static void reportTelemetry(const Telemetry& value);
         static void reportTelemetrySnapshot();
+        static void reportActiveModuleSnapshot();
 
         static void sendBLEHeartbeat();
 
@@ -44,12 +49,20 @@ class BLEEngine {
         static inline uint64_t lastControlMessageId = 0;
         static inline bool hasControlMessageId = false;
 
-        static inline std::map<String, const Telemetry*> telemetries;
+        struct TelemetryRegistration {
+            const Telemetry* telemetry;
+            String id;
+            String module;
+        };
+        static inline std::map<String, TelemetryRegistration> telemetries;
 
         static inline BLECharacteristic* capabilityChars = nullptr;
         static inline BLECharacteristic* reportChars = nullptr;
         static inline BLECharacteristic* telemetryDefinitionsChars = nullptr;
         static inline BLECharacteristic* telemetryUpdatesChars = nullptr;
+
+        static void publishCapabilitySnapshot();
+        static void publishTelemetrySnapshot();
 
         friend class ServerCallbacks;
         friend class ValueCallbacks;

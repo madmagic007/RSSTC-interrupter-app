@@ -4,11 +4,16 @@
 
 Capability::Capability(const String& capabilityName, uint32_t initialValue,
                        ChangeCallback callback, void* context)
-    : name(capabilityName), value(initialValue), changeCallback(callback),
+    : name(capabilityName), value(initialValue), defaultValue(initialValue),
+      changeCallback(callback),
       changeContext(context) {}
 
 uint32_t Capability::normalizeValue(uint32_t candidate) const {
     return candidate;
+}
+
+bool Capability::isMomentary() const {
+    return false;
 }
 
 void Capability::setMemberChangeCallback(
@@ -69,5 +74,36 @@ String Capability::getValueJson() const {
     String json;
     serializeJson(document, json);
 
+    return json;
+}
+
+String Capability::getDefinitionJson(const String& id, const String& scope,
+                                     const String& module) const {
+    JsonDocument document;
+    writeParams(document);
+    document["id"] = id;
+    document["scope"] = scope;
+    if (!module.isEmpty()) {
+        document["module"] = module;
+    }
+
+    String json;
+    serializeJson(document, json);
+    return json;
+}
+
+String Capability::getValueJson(const String& id, const String& scope,
+                                const String& module) const {
+    JsonDocument document;
+    document["id"] = id;
+    document["name"] = name;
+    document["value"] = value;
+    document["scope"] = scope;
+    if (!module.isEmpty()) {
+        document["module"] = module;
+    }
+
+    String json;
+    serializeJson(document, json);
     return json;
 }

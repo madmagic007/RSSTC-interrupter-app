@@ -16,6 +16,7 @@ public:
                                        PulseEventCallback onEnd);
     static bool enable();
     static bool disable();
+    static bool end();
     static bool setBps(uint32_t bps);
     static bool setOnTimeUs(uint32_t onTimeUs);
     static bool set(uint32_t bps, uint32_t onTimeUs);
@@ -34,6 +35,7 @@ private:
     static inline uint32_t maxOnTimeUs = 0;
     static inline bool initialized = false;
     static inline bool outputEnabled = false;
+    static inline bool timerEnabled = false;
 
     static inline void* timerHandle = nullptr;
     static inline void* operatorHandle = nullptr;

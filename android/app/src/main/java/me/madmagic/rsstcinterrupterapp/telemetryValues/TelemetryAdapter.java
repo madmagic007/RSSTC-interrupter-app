@@ -53,8 +53,8 @@ public class TelemetryAdapter extends BaseAdapter {
         return row;
     }
 
-    public void refreshVisibleEntry(String name, ListView listView) {
-        TelemetryEntry entry = entriesByName.get(name);
+    public void refreshVisibleEntry(String id, ListView listView) {
+        TelemetryEntry entry = entriesByName.get(id);
         if (entry == null) return;
 
         int firstVisiblePosition = listView.getFirstVisiblePosition();

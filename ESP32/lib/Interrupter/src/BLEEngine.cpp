@@ -21,8 +21,8 @@ void BLEEngine::definitionsRequestTask(void*) {
     uint8_t request;
     if (xQueueReceive(definitionsRequestQueue, &request, 0) == pdTRUE &&
         request == 1) {
-        BLEEngine::reportCapabilityDefinitions();
-        BLEEngine::reportTelemetryDefinitions();
+        BLEEngine::publishCapabilitySnapshot();
+        BLEEngine::publishTelemetrySnapshot();
     }
 
     vTaskDelete(nullptr);
@@ -32,21 +32,62 @@ bool BLEEngine::registerCapability(Capability& capability) {
     return CapabilityRegistry::registerCapability(capability);
 }
 
+bool BLEEngine::registerCapability(Capability& capability,
+                                   const String& moduleName) {
+    return CapabilityRegistry::registerCapability(capability, moduleName);
+}
+
 void BLEEngine::reportCapabilityDefinitions() {
+    publishCapabilitySnapshot();
+}
+
+void BLEEngine::publishCapabilitySnapshot() {
     if (!connected || capabilityChars == nullptr) {
         return;
     }
 
+    capabilityChars->setValue("{\"snapshot\":\"begin\",\"scope\":\"system\"}");
+    capabilityChars->notify();
     for (const Capability* entry : CapabilityRegistry::all()) {
         const Capability& capability = *entry;
+        if (CapabilityRegistry::scope(capability) != "system") continue;
 
-        capabilityChars->setValue(capability.getDefinitionJson());
+        capabilityChars->setValue(
+            CapabilityRegistry::definitionJson(capability));
         capabilityChars->notify();
+        delay(100);
+    }
+    capabilityChars->setValue(
+        "{\"definitions_complete\":true,\"scope\":\"system\"}");
+    capabilityChars->notify();
 
+    const String activeModule = CapabilityRegistry::activeModule();
+    JsonDocument marker;
+    marker["snapshot"] = "begin";
+    marker["scope"] = "module";
+    marker["module"] = activeModule;
+    String markerJson;
+    serializeJson(marker, markerJson);
+    capabilityChars->setValue(markerJson);
+    capabilityChars->notify();
+
+    for (const Capability* entry : CapabilityRegistry::all()) {
+        const Capability& capability = *entry;
+        if (CapabilityRegistry::scope(capability) != "module") continue;
+
+        capabilityChars->setValue(
+            CapabilityRegistry::definitionJson(capability));
+        capabilityChars->notify();
         delay(100);
     }
 
-    capabilityChars->setValue("{\"definitions_complete\":true}");
+    marker.clear();
+    marker["definitions_complete"] = true;
+    marker["scope"] = "module";
+    marker["module"] = activeModule;
+    markerJson = "";
+    serializeJson(marker, markerJson);
+    capabilityChars->setValue(markerJson);
     capabilityChars->notify();
 }
 
@@ -55,7 +96,7 @@ void BLEEngine::reportCapability(const Capability& capability) {
         return;
     }
 
-    reportChars->setValue(capability.getValueJson());
+    reportChars->setValue(CapabilityRegistry::valueJson(capability));
     reportChars->notify();
 }
 
@@ -64,25 +105,83 @@ bool BLEEngine::registerTelemetry(const Telemetry& telemetry) {
         return false;
     }
 
-    telemetries[telemetry.name] = &telemetry;
+    const String id = String("system:") + telemetry.name;
+    if (telemetries.count(id) != 0) {
+        return telemetries[id].telemetry == &telemetry;
+    }
+    telemetries[id] = TelemetryRegistration{&telemetry, id, ""};
+    return true;
+}
+
+bool BLEEngine::registerTelemetry(const Telemetry& telemetry,
+                                  const String& moduleName) {
+    if (telemetry.name.isEmpty()) {
+        return false;
+    }
+
+    if (moduleName.isEmpty()) {
+        return false;
+    }
+    const String id = String("module:") + moduleName + ":" + telemetry.name;
+    if (telemetries.count(id) != 0) {
+        return telemetries[id].telemetry == &telemetry;
+    }
+    telemetries[id] = TelemetryRegistration{&telemetry, id, moduleName};
     return true;
 }
 
 void BLEEngine::reportTelemetryDefinitions() {
+    publishTelemetrySnapshot();
+}
+
+void BLEEngine::publishTelemetrySnapshot() {
     if (!connected || telemetryDefinitionsChars == nullptr) {
         return;
     }
 
+    telemetryDefinitionsChars->setValue(
+        "{\"snapshot\":\"begin\",\"scope\":\"system\"}");
+    telemetryDefinitionsChars->notify();
     for (const auto& entry : telemetries) {
-        const Telemetry& telemetry = *entry.second;
+        const TelemetryRegistration& registration = entry.second;
+        if (!registration.module.isEmpty()) continue;
 
-        telemetryDefinitionsChars->setValue(telemetry.toJson());
+        telemetryDefinitionsChars->setValue(registration.telemetry->toJson(
+            registration.id, "system", ""));
         telemetryDefinitionsChars->notify();
+        delay(100);
+    }
+    telemetryDefinitionsChars->setValue(
+        "{\"definitions_complete\":true,\"scope\":\"system\"}");
+    telemetryDefinitionsChars->notify();
 
+    const String activeModule = CapabilityRegistry::activeModule();
+    JsonDocument marker;
+    marker["snapshot"] = "begin";
+    marker["scope"] = "module";
+    marker["module"] = activeModule;
+    String markerJson;
+    serializeJson(marker, markerJson);
+    telemetryDefinitionsChars->setValue(markerJson);
+    telemetryDefinitionsChars->notify();
+
+    for (const auto& entry : telemetries) {
+        const TelemetryRegistration& registration = entry.second;
+        if (registration.module != activeModule) continue;
+
+        telemetryDefinitionsChars->setValue(registration.telemetry->toJson(
+            registration.id, "module", registration.module));
+        telemetryDefinitionsChars->notify();
         delay(100);
     }
 
-    telemetryDefinitionsChars->setValue("{\"definitions_complete\":true}");
+    marker.clear();
+    marker["definitions_complete"] = true;
+    marker["scope"] = "module";
+    marker["module"] = activeModule;
+    markerJson = "";
+    serializeJson(marker, markerJson);
+    telemetryDefinitionsChars->setValue(markerJson);
     telemetryDefinitionsChars->notify();
 }
 
@@ -91,8 +190,20 @@ void BLEEngine::reportTelemetry(const Telemetry& telementry) {
         return;
     }
 
-    telemetryUpdatesChars->setValue(telementry.toJson());
-    telemetryUpdatesChars->notify();
+    for (const auto& entry : telemetries) {
+        const TelemetryRegistration& registration = entry.second;
+        if (registration.telemetry != &telementry) continue;
+        if (!registration.module.isEmpty() &&
+            registration.module != CapabilityRegistry::activeModule()) {
+            return;
+        }
+        telemetryUpdatesChars->setValue(telementry.toJson(
+            registration.id,
+            registration.module.isEmpty() ? "system" : "module",
+            registration.module));
+        telemetryUpdatesChars->notify();
+        return;
+    }
 }
 
 void BLEEngine::reportTelemetrySnapshot() {
@@ -101,9 +212,18 @@ void BLEEngine::reportTelemetrySnapshot() {
     }
 
     for (const auto& entry : telemetries) {
-        reportTelemetry(*entry.second);
+        const TelemetryRegistration& registration = entry.second;
+        if (registration.module.isEmpty() ||
+            registration.module == CapabilityRegistry::activeModule()) {
+            reportTelemetry(*registration.telemetry);
+        }
         delay(20);
     }
+}
+
+void BLEEngine::reportActiveModuleSnapshot() {
+    publishCapabilitySnapshot();
+    publishTelemetrySnapshot();
 }
 
 void BLEEngine::sendBLEHeartbeat() {

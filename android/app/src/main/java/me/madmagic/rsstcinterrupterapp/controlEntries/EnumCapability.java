@@ -72,7 +72,7 @@ public class EnumCapability extends ControlEntry {
                 public void onItemSelected(AdapterView<?> parent, View itemView, int position, long id) {
                     if (!spinnerHolder.suppressSelectionCallback && spinnerHolder.entry != null && spinnerHolder.entry.value != position) {
                         spinnerHolder.entry.setValue(position);
-                        spinnerHolder.callback.accept(spinnerHolder.entry.name, position);
+                        spinnerHolder.callback.accept(spinnerHolder.entry.id, position);
                     }
                 }
 

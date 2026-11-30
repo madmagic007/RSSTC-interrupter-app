@@ -47,7 +47,7 @@ public class ToggleCapability extends ControlEntry {
                 int newValue = checked ? 1 : 0;
                 if (toggleHolder.entry.value != newValue) {
                     toggleHolder.entry.setValue(newValue);
-                    toggleHolder.callback.accept(toggleHolder.entry.name, newValue);
+                    toggleHolder.callback.accept(toggleHolder.entry.id, newValue);
                 }
             });
 

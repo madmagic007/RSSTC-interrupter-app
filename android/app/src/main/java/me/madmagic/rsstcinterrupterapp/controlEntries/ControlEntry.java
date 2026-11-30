@@ -15,6 +15,9 @@ public abstract class ControlEntry {
     public static final int TYPES_COUNT = 4;
 
     public String name;
+    public String id;
+    public String scope;
+    public String module;
     public int value;
 
     public static ControlEntry create(JSONObject o) throws JSONException {
@@ -29,6 +32,9 @@ public abstract class ControlEntry {
 
     public ControlEntry(JSONObject o) throws JSONException {
         name = o.getString("name");
+        id = o.optString("id", name);
+        scope = o.optString("scope", "system");
+        module = o.optString("module", "");
         value = o.getInt("value");
     }
 

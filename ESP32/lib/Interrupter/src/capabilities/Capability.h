@@ -13,12 +13,18 @@ public:
     virtual ~Capability() = default;
 
     virtual bool validate(uint32_t candidate) const = 0;
+    virtual bool isMomentary() const;
     bool setValue(uint32_t candidate);
     String getDefinitionJson() const;
     String getValueJson() const;
+    String getDefinitionJson(const String& id, const String& scope,
+                             const String& module) const;
+    String getValueJson(const String& id, const String& scope,
+                        const String& module) const;
 
     String name;
     uint32_t value;
+    const uint32_t defaultValue;
 
 
 protected:

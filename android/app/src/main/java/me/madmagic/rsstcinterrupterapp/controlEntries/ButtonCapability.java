@@ -42,7 +42,7 @@ public class ButtonCapability extends ControlEntry {
             ViewHolder buttonHolder = holder;
             holder.btn.setOnClickListener(button -> {
                 if (buttonHolder.entry != null) {
-                    buttonHolder.callback.accept(buttonHolder.entry.name, 1);
+                    buttonHolder.callback.accept(buttonHolder.entry.id, 1);
                 }
             });
 

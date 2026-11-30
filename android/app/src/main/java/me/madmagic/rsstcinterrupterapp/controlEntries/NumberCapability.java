@@ -102,7 +102,7 @@ public class NumberCapability extends ControlEntry {
         holder.entry.setValue(value);
         if (holder.lastSentValue == null || holder.lastSentValue != value) {
             holder.lastSentValue = value;
-            holder.callback.accept(holder.entry.name, value);
+            holder.callback.accept(holder.entry.id, value);
         }
     }
 }

@@ -12,6 +12,24 @@ public:
     virtual TelemetryType type() const = 0;
     virtual String toJson() const = 0;
 
+    String toJson(const String& id, const String& scope,
+                  const String& module) const {
+        JsonDocument document;
+        const String json = toJson();
+        if (deserializeJson(document, json)) {
+            return "";
+        }
+        document["id"] = id;
+        document["scope"] = scope;
+        if (!module.isEmpty()) {
+            document["module"] = module;
+        }
+
+        String output;
+        serializeJson(document, output);
+        return output;
+    }
+
     String name;
 
 protected:

@@ -15,6 +15,8 @@ typedef struct {
 class TonePlayer {
     public:
         TonePlayer(u8_t outputPin);
+        bool begin();
+        bool end();
         static bool startPlayingSequence(const ToneDataEntry* sequence, u32_t len);
         static void pausePlayingSequence();
         static void resumePlayingSequence();
