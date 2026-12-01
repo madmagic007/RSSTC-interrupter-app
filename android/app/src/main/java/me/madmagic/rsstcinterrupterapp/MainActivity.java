@@ -9,12 +9,18 @@ import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ListView;
-import android.widget.TextView;
+import androidx.core.graphics.Insets;
+import androidx.core.view.GravityCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.constraintlayout.widget.Guideline;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.lifecycle.ViewModelProvider;
+import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.navigation.NavigationView;
 import me.madmagic.rsstcinterrupterapp.controlEntries.ControlAdapter;
 import me.madmagic.rsstcinterrupterapp.telemetryValues.TelemetryAdapter;
 
@@ -36,6 +42,31 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        View main = findViewById(R.id.main);
+        MaterialToolbar topAppBar = findViewById(R.id.topAppBar);
+        int toolbarHeight = topAppBar.getLayoutParams().height;
+        int toolbarPaddingStart = topAppBar.getPaddingStart();
+        int toolbarPaddingEnd = topAppBar.getPaddingEnd();
+        int toolbarPaddingBottom = topAppBar.getPaddingBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(main, (view, windowInsets) -> {
+            Insets safeInsets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(safeInsets.left, 0, safeInsets.right, safeInsets.bottom);
+            androidx.constraintlayout.widget.ConstraintLayout.LayoutParams toolbarLayoutParams =
+                    (androidx.constraintlayout.widget.ConstraintLayout.LayoutParams)
+                            topAppBar.getLayoutParams();
+            toolbarLayoutParams.height = toolbarHeight + safeInsets.top;
+            topAppBar.setLayoutParams(toolbarLayoutParams);
+            topAppBar.setPaddingRelative(
+                    toolbarPaddingStart,
+                    safeInsets.top,
+                    toolbarPaddingEnd,
+                    toolbarPaddingBottom);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(main);
+
         Guideline telemetryStart = findViewById(R.id.telemetryStart);
         View divider = findViewById(R.id.telemetryDivider);
         View telemetryBoundary = findViewById(R.id.telemetryBoundary);
@@ -46,6 +77,22 @@ public class MainActivity extends AppCompatActivity {
         configureDraggableDivider(telemetryStart, divider);
 
         bleViewModel = new ViewModelProvider(this).get(BLEViewModel.class);
+        DrawerLayout drawerLayout = findViewById(R.id.drawerLayout);
+        NavigationView navigationView = findViewById(R.id.navigationView);
+        ViewCompat.setOnApplyWindowInsetsListener(navigationView, (view, windowInsets) -> {
+            Insets safeInsets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(safeInsets.left, safeInsets.top, safeInsets.right, safeInsets.bottom);
+            return windowInsets;
+        });
+        topAppBar.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == R.id.openNavigationMenu) {
+                drawerLayout.openDrawer(GravityCompat.END);
+                return true;
+            }
+            return false;
+        });
 
         ScanResultPopup popup = new ScanResultPopup(this) {
             @Override
@@ -118,8 +165,10 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onConnectionStateChanged(boolean connected, String name) {
                 runOnUiThread(() -> {
-                    TextView tv = findViewById(R.id.conDevice);
-                    tv.setText(connected ? name : "No interrupter connected");
+                    topAppBar.setTitle(
+                            connected && name != null && !name.isEmpty()
+                                    ? name
+                                    : getString(R.string.no_interrupter_connected));
                     listContainer.setVisibility(View.GONE);
                     telemetryList.setVisibility(View.GONE);
                     divider.setVisibility(View.GONE);
@@ -132,10 +181,19 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        findViewById(R.id.btnStartScan).setOnClickListener(l -> {
-            popup.clearDevices();
-            bleViewModel.startScanning();
-            popup.show();
+        navigationView.setNavigationItemSelectedListener(item -> {
+            if (item.getItemId() == R.id.actionScan) {
+                popup.clearDevices();
+                bleViewModel.startScanning();
+                popup.show();
+            } else if (item.getItemId() == R.id.actionMenu) {
+                new androidx.appcompat.app.AlertDialog.Builder(this)
+                        .setMessage(R.string.no_actions_available)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show();
+            }
+            drawerLayout.closeDrawers();
+            return true;
         });
 
         requestBluetoothPermissionsIfNot();

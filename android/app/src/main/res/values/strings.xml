@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">CoilLink</string>
+    <string name="no_interrupter_connected">No interrupter connected</string>
+    <string name="no_actions_available">No actions available</string>
+    <string name="scan_for_interrupters">Scan for interrupters</string>
+    <string name="actions">Actions</string>
+    <string name="open_navigation_menu">Open navigation menu</string>
 </resources>
