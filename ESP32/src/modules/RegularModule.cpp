@@ -87,13 +87,13 @@ bool RegularModule::registerCapabilities() {
 bool RegularModule::setup() {
     Serial.begin(115200);
 
-    pinMode(PIN_UVLO, INPUT_PULLUP);
-    pinMode(PIN_OCP, INPUT_PULLDOWN);
-    if (!Interrupter::registerGpioInterrupt(PIN_UVLO, FALLING, onUvloTrip)) {
+    pinMode(PIN_UVLO, INPUT_PULLDOWN);
+    pinMode(PIN_OCP, INPUT_PULLUP);
+    if (!Interrupter::registerGpioInterrupt(PIN_UVLO, RISING, onUvloTrip)) {
         Serial.println("Failed to register UVLO interrupt");
         return false;
     }
-    if (!Interrupter::registerGpioInterrupt(PIN_OCP, RISING, onOcpTrip)) {
+    if (!Interrupter::registerGpioInterrupt(PIN_OCP, FALLING, onOcpTrip)) {
         Interrupter::unregisterGpioInterrupt(PIN_UVLO);
         Serial.println("Failed to register OCP interrupt");
         return false;
