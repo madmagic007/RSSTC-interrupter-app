@@ -13,6 +13,7 @@
 static constexpr uint8_t OUTPUT_PIN = 14;
 static constexpr uint32_t TIMER_RESOLUTION_HZ = 1000000;
 static constexpr uint32_t MAX_PULSE_ON_TIME_US = 50;
+static constexpr uint32_t MIN_PULSE_ON_TIME_US = 10;
 static constexpr uint32_t MIN_INTER_PULSE_OFF_TIME_US = 50;
 static constexpr uint32_t MAX_BURST_DURATION_US = 1000;
 static constexpr uint8_t MAX_PULSES_PER_BURST = 10;
@@ -71,6 +72,9 @@ static uint32_t pulseOnTimeFor(uint32_t durationUs, uint32_t pulsesPerBurst) {
 
     const uint32_t availableOnTimePerPulseUs =
         (durationUs - minimumOffTimeUs) / pulsesPerBurst;
+    if (availableOnTimePerPulseUs < MIN_PULSE_ON_TIME_US) {
+        return 0;
+    }
     return availableOnTimePerPulseUs < MAX_PULSE_ON_TIME_US
         ? availableOnTimePerPulseUs
         : MAX_PULSE_ON_TIME_US;
@@ -97,7 +101,7 @@ static bool isTimingSafe(uint32_t durationUs, uint32_t burstsPerSecond,
         durationUs - pulsesPerBurst * pulseOnTimeUs;
     const uint32_t baseOffTimeUs = offTimeTotalUs / (pulsesPerBurst - 1);
 
-    return pulseOnTimeUs > 0 &&
+    return pulseOnTimeUs >= MIN_PULSE_ON_TIME_US &&
            pulseOnTimeUs <= MAX_PULSE_ON_TIME_US &&
            baseOffTimeUs >= MIN_INTER_PULSE_OFF_TIME_US;
 }

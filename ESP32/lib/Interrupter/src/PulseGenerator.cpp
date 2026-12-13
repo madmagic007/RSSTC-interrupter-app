@@ -1,6 +1,9 @@
 
 #include "PulseGenerator.h"
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
 uint32_t PulseGenerator::periodToTicks(uint32_t bps) {
     return TIMER_RESOLUTION / bps;
 }
@@ -23,8 +26,27 @@ bool PulseGenerator::setPulseEventCallbacks(PulseEventCallback onStart,
 
 bool PulseGenerator::onTimerEmpty(mcpwm_timer_handle_t,
                                   const mcpwm_timer_event_data_t*, void*) {
+    if (timerStopPending) {
+        timerRunning = false;
+        timerStopPending = false;
+        BaseType_t taskWoken = pdFALSE;
+        xSemaphoreGiveFromISR(
+            static_cast<SemaphoreHandle_t>(timerStoppedSemaphore), &taskWoken);
+        return taskWoken == pdTRUE;
+    }
+
     if (outputEnabled && currentOnTimeUs > 0 && pulseStartCallback != nullptr) {
         pulseStartCallback();
+    }
+    return false;
+}
+
+bool PulseGenerator::onTimerFull(mcpwm_timer_handle_t,
+                                 const mcpwm_timer_event_data_t*, void*) {
+    if (oneShotMode && oneShotActive) {
+        outputEnabled = false;
+        timerRunning = false;
+        oneShotActive = false;
     }
     return false;
 }
@@ -32,7 +54,7 @@ bool PulseGenerator::onTimerEmpty(mcpwm_timer_handle_t,
 bool PulseGenerator::onComparatorReached(mcpwm_cmpr_handle_t,
                                          const mcpwm_compare_event_data_t*,
                                          void*) {
-    if (pulseEndCallback != nullptr) {
+    if (outputEnabled && currentOnTimeUs > 0 && pulseEndCallback != nullptr) {
         pulseEndCallback();
     }
     return false;
@@ -45,18 +67,38 @@ bool PulseGenerator::begin(uint8_t pin, const NumberCapability& bpsCapability,
 }
 
 bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_t maxBPS, uint32_t maxOnTime) {
+    if (bps < MIN_BPS || bps > 1000) {
+        return false;
+    }
+    return beginInternal(pin, bps, onTimeUs, maxBPS, maxOnTime,
+                         periodToTicks(bps), false);
+}
+
+bool PulseGenerator::beginOneShot(uint8_t pin, uint32_t maxOnTimeUs) {
+    if (maxOnTimeUs > MAX_ONE_SHOT_WIDTH_US) {
+        return false;
+    }
+    return beginInternal(pin, 0, 0, 0, maxOnTimeUs,
+                         maxOnTimeUs + 1, true);
+}
+
+bool PulseGenerator::beginInternal(uint8_t pin, uint32_t bps,
+                                   uint32_t onTimeUs, uint32_t maxBPS,
+                                   uint32_t maximumOnTimeUs,
+                                   uint32_t periodTicks, bool useOneShotMode) {
     if (initialized) {
         return false;
     }
 
-    if (maxBPS < MIN_BPS || maxBPS > 1000 ||
-        maxOnTime > MAX_TIMER_PERIOD_TICKS ||
-        bps < MIN_BPS || bps > maxBPS ||
-        onTimeUs > maxOnTime) {
+    if ((!useOneShotMode &&
+         (maxBPS < MIN_BPS || maxBPS > 1000 ||
+          bps < MIN_BPS || bps > maxBPS)) ||
+        maximumOnTimeUs > MAX_TIMER_PERIOD_TICKS ||
+        onTimeUs > maximumOnTimeUs ||
+        periodTicks == 0 || periodTicks > MAX_TIMER_PERIOD_TICKS) {
         return false;
     }
 
-    const uint32_t periodTicks = periodToTicks(bps);
     const uint32_t pulseWidthTicks = pulseWidthToTicks(onTimeUs);
 
     if (periodTicks == 0 || periodTicks > MAX_TIMER_PERIOD_TICKS ||
@@ -69,15 +111,23 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
     mcpwm_cmpr_handle_t comparator = nullptr;
     mcpwm_gen_handle_t generator = nullptr;
 
+    SemaphoreHandle_t stoppedSemaphore = xSemaphoreCreateBinary();
+    if (stoppedSemaphore == nullptr) {
+        return false;
+    }
+    timerStoppedSemaphore = stoppedSemaphore;
+
     mcpwm_timer_config_t timerConfig = {};
     timerConfig.group_id = 0;
     timerConfig.clk_src = MCPWM_TIMER_CLK_SRC_DEFAULT;
     timerConfig.resolution_hz = TIMER_RESOLUTION;
     timerConfig.count_mode = MCPWM_TIMER_COUNT_MODE_UP;
     timerConfig.period_ticks = periodTicks;
-    timerConfig.flags.update_period_on_empty = true;
+    timerConfig.flags.update_period_on_empty = false;
 
     if (mcpwm_new_timer(&timerConfig, &timer) != ESP_OK) {
+        vSemaphoreDelete(stoppedSemaphore);
+        timerStoppedSemaphore = nullptr;
         return false;
     }
     timerHandle = timer;
@@ -97,7 +147,7 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
     }
 
     mcpwm_comparator_config_t comparatorConfig = {};
-    comparatorConfig.flags.update_cmp_on_tez = true;
+    comparatorConfig.flags.update_cmp_on_tez = false;
 
     if (mcpwm_new_comparator(oper, &comparatorConfig, &comparator) != ESP_OK) {
         end();
@@ -140,19 +190,34 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
         return false;
     }
 
+    if (useOneShotMode &&
+        mcpwm_generator_set_action_on_timer_event(
+            generator,
+            MCPWM_GEN_TIMER_EVENT_ACTION(
+                MCPWM_TIMER_DIRECTION_UP,
+                MCPWM_TIMER_EVENT_FULL,
+                MCPWM_GEN_ACTION_LOW
+            )
+        ) != ESP_OK) {
+        end();
+        return false;
+    }
+
     if (mcpwm_comparator_set_compare_value(comparator, pulseWidthTicks) != ESP_OK) {
         end();
         return false;
     }
 
-    if (pulseStartCallback != nullptr) {
-        mcpwm_timer_event_callbacks_t timerCallbacks = {};
-        timerCallbacks.on_empty = onTimerEmpty;
-        if (mcpwm_timer_register_event_callbacks(timer, &timerCallbacks, nullptr) != ESP_OK) {
-            end();
-            return false;
-        }
+    mcpwm_timer_event_callbacks_t timerCallbacks = {};
+    timerCallbacks.on_empty = onTimerEmpty;
+    timerCallbacks.on_full = onTimerFull;
+    if (mcpwm_timer_register_event_callbacks(
+            timer, &timerCallbacks, nullptr) != ESP_OK) {
+        end();
+        return false;
+    }
 
+    if (pulseEndCallback != nullptr) {
         mcpwm_comparator_event_callbacks_t comparatorCallbacks = {};
         comparatorCallbacks.on_reach = onComparatorReached;
         if (mcpwm_comparator_register_event_callbacks(
@@ -172,15 +237,67 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
     currentBps = bps;
     currentOnTimeUs = onTimeUs;
     maxBps = maxBPS;
-    maxOnTimeUs = maxOnTime;
+    maxOnTimeUs = maximumOnTimeUs;
+    configuredPeriodTicks = periodTicks;
     initialized = true;
+    oneShotMode = useOneShotMode;
+    oneShotActive = false;
     outputEnabled = onTimeUs != 0;
 
-    if (onTimeUs != 0 &&
+    if (onTimeUs != 0 && !oneShotMode &&
         mcpwm_timer_start_stop(timer, MCPWM_TIMER_START_NO_STOP) != ESP_OK) {
         initialized = false;
         outputEnabled = false;
         end();
+        return false;
+    }
+    timerRunning = onTimeUs != 0 && !oneShotMode;
+
+    return true;
+}
+
+bool PulseGenerator::fireOnce(uint32_t onTimeUs) {
+    if (!initialized || !oneShotMode || oneShotActive ||
+        onTimeUs > maxOnTimeUs) {
+        return false;
+    }
+    if (onTimeUs == 0) {
+        return true;
+    }
+
+    auto comparator = static_cast<mcpwm_cmpr_handle_t>(comparatorHandle);
+    auto generator = static_cast<mcpwm_gen_handle_t>(generatorHandle);
+    auto timer = static_cast<mcpwm_timer_handle_t>(timerHandle);
+
+    if (mcpwm_comparator_set_compare_value(
+            comparator, pulseWidthToTicks(onTimeUs)) != ESP_OK ||
+        mcpwm_generator_set_action_on_timer_event(
+            generator,
+            MCPWM_GEN_TIMER_EVENT_ACTION(
+                MCPWM_TIMER_DIRECTION_UP,
+                MCPWM_TIMER_EVENT_EMPTY,
+                MCPWM_GEN_ACTION_HIGH
+            )
+        ) != ESP_OK) {
+        return false;
+    }
+
+    currentOnTimeUs = onTimeUs;
+    outputEnabled = true;
+    oneShotActive = true;
+    timerRunning = true;
+    if (mcpwm_timer_start_stop(timer, MCPWM_TIMER_START_STOP_FULL) != ESP_OK) {
+        outputEnabled = false;
+        oneShotActive = false;
+        timerRunning = false;
+        mcpwm_generator_set_action_on_timer_event(
+            generator,
+            MCPWM_GEN_TIMER_EVENT_ACTION(
+                MCPWM_TIMER_DIRECTION_UP,
+                MCPWM_TIMER_EVENT_EMPTY,
+                MCPWM_GEN_ACTION_LOW
+            )
+        );
         return false;
     }
 
@@ -188,7 +305,7 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
 }
 
 bool PulseGenerator::enable() {
-    if (!initialized || currentOnTimeUs == 0) {
+    if (!initialized || oneShotMode || currentOnTimeUs == 0) {
         return false;
     }
 
@@ -214,39 +331,76 @@ bool PulseGenerator::enable() {
         outputEnabled = false;
         return false;
     }
+    timerRunning = true;
 
     return true;
 }
 
 bool PulseGenerator::disable() {
-    if (!initialized) {
+    if (!initialized || oneShotMode) {
         return false;
     }
 
-    if (!outputEnabled) {
+    return stopAtPeriodBoundary();
+}
+
+bool PulseGenerator::stopAtPeriodBoundary() {
+    if (oneShotMode) {
+        while (oneShotActive) {
+            vTaskDelay(1);
+        }
+        return true;
+    }
+
+    if (!timerRunning && !timerStopPending) {
+        outputEnabled = false;
+        return true;
+    }
+
+    SemaphoreHandle_t stoppedSemaphore =
+        static_cast<SemaphoreHandle_t>(timerStoppedSemaphore);
+    if (stoppedSemaphore == nullptr) {
+        return false;
+    }
+
+    if (timerStopPending) {
+        if (xSemaphoreTake(stoppedSemaphore, pdMS_TO_TICKS(100)) != pdTRUE) {
+            return false;
+        }
         return true;
     }
 
     auto generator = static_cast<mcpwm_gen_handle_t>(generatorHandle);
     if (mcpwm_generator_set_action_on_timer_event(
-        generator,
-        MCPWM_GEN_TIMER_EVENT_ACTION(
-            MCPWM_TIMER_DIRECTION_UP,
-            MCPWM_TIMER_EVENT_EMPTY,
-            MCPWM_GEN_ACTION_LOW
-        )
-    ) != ESP_OK) {
+            generator,
+            MCPWM_GEN_TIMER_EVENT_ACTION(
+                MCPWM_TIMER_DIRECTION_UP,
+                MCPWM_TIMER_EVENT_EMPTY,
+                MCPWM_GEN_ACTION_LOW
+            )
+        ) != ESP_OK) {
         return false;
     }
 
-    auto timer = static_cast<mcpwm_timer_handle_t>(timerHandle);
+    xSemaphoreTake(stoppedSemaphore, 0);
     outputEnabled = false;
+    timerStopPending = true;
+    auto timer = static_cast<mcpwm_timer_handle_t>(timerHandle);
     if (mcpwm_timer_start_stop(timer, MCPWM_TIMER_STOP_EMPTY) != ESP_OK) {
+        timerStopPending = false;
         outputEnabled = true;
+        mcpwm_generator_set_action_on_timer_event(
+            generator,
+            MCPWM_GEN_TIMER_EVENT_ACTION(
+                MCPWM_TIMER_DIRECTION_UP,
+                MCPWM_TIMER_EVENT_EMPTY,
+                MCPWM_GEN_ACTION_HIGH
+            )
+        );
         return false;
     }
 
-    return true;
+    return xSemaphoreTake(stoppedSemaphore, pdMS_TO_TICKS(100)) == pdTRUE;
 }
 
 bool PulseGenerator::end() {
@@ -255,12 +409,21 @@ bool PulseGenerator::end() {
         initialized = false;
         outputEnabled = false;
         timerEnabled = false;
+        timerRunning = false;
+        oneShotMode = false;
+        oneShotActive = false;
+        timerStopPending = false;
         pulseStartCallback = nullptr;
         pulseEndCallback = nullptr;
+        if (timerStoppedSemaphore != nullptr) {
+            vSemaphoreDelete(
+                static_cast<SemaphoreHandle_t>(timerStoppedSemaphore));
+            timerStoppedSemaphore = nullptr;
+        }
         return true;
     }
 
-    if (initialized && outputEnabled && !disable()) {
+    if (initialized && !stopAtPeriodBoundary()) {
         return false;
     }
 
@@ -269,10 +432,6 @@ bool PulseGenerator::end() {
     auto comparator = static_cast<mcpwm_cmpr_handle_t>(comparatorHandle);
     auto oper = static_cast<mcpwm_oper_handle_t>(operatorHandle);
 
-    if (timer != nullptr && outputEnabled &&
-        mcpwm_timer_start_stop(timer, MCPWM_TIMER_STOP_EMPTY) != ESP_OK) {
-        return false;
-    }
     if (generator != nullptr && mcpwm_del_generator(generator) != ESP_OK) {
         return false;
     }
@@ -302,16 +461,28 @@ bool PulseGenerator::end() {
     initialized = false;
     outputEnabled = false;
     timerEnabled = false;
+    timerRunning = false;
+    oneShotMode = false;
+    oneShotActive = false;
+    timerStopPending = false;
     currentBps = 0;
     currentOnTimeUs = 0;
+    maxBps = 0;
+    maxOnTimeUs = 0;
+    configuredPeriodTicks = 0;
     pulseStartCallback = nullptr;
     pulseEndCallback = nullptr;
     outputPin = -1;
+    if (timerStoppedSemaphore != nullptr) {
+        vSemaphoreDelete(
+            static_cast<SemaphoreHandle_t>(timerStoppedSemaphore));
+        timerStoppedSemaphore = nullptr;
+    }
     return true;
 }
 
 bool PulseGenerator::set(uint32_t bps, uint32_t onTimeUs) {
-    if (!initialized) {
+    if (!initialized || oneShotMode) {
         return false;
     }
 
@@ -324,6 +495,10 @@ bool PulseGenerator::set(uint32_t bps, uint32_t onTimeUs) {
 
     if (periodTicks == 0 || periodTicks > MAX_TIMER_PERIOD_TICKS ||
         pulseWidthTicks >= periodTicks) {
+        return false;
+    }
+
+    if (!stopAtPeriodBoundary()) {
         return false;
     }
 
@@ -354,8 +529,12 @@ bool PulseGenerator::set(uint32_t bps, uint32_t onTimeUs) {
 
     currentBps = bps;
     currentOnTimeUs = onTimeUs;
+    configuredPeriodTicks = periodTicks;
 
-    return onTimeUs == 0 ? disable() : enable();
+    if (onTimeUs == 0) {
+        return true;
+    }
+    return enable();
 }
 
 bool PulseGenerator::setBps(uint32_t bps) {

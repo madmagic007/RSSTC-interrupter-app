@@ -25,7 +25,9 @@ static uint32_t pulseWidthForDuty(uint32_t bps, uint32_t dutyTenthsPercent) {
     }
 
     const uint32_t periodUs = 1000000 / bps;
-    return (periodUs * dutyTenthsPercent + DUTY_SCALE / 2) / DUTY_SCALE;
+    const uint32_t calculatedPulseWidthUs =
+        (periodUs * dutyTenthsPercent + DUTY_SCALE / 2) / DUTY_SCALE;
+    return calculatedPulseWidthUs;
 }
 
 static uint32_t maxSafeDuty(uint32_t bps) {

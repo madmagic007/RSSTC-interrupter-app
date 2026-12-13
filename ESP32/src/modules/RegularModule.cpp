@@ -8,11 +8,19 @@
 
 static constexpr uint8_t PIN_OUTPUT = 14;
 
-static NumberCapability pulseWidthUS("Pulse width", 0, 0, 200, &PulseGenerator::setOnTimeUs);
+static void onPulseWidthChanged(const Capability&, void*);
+static NumberCapability pulseWidthUS(
+    "Pulse width", 0, 0, 200, onPulseWidthChanged);
 static NumberCapability beatsPerSecond("BPS", 16, PulseGenerator::MIN_BPS, 1000, &PulseGenerator::setBps);
 static NumberTelemetry actualDutyTelemetry("Actual duty (%)", 0, 1);
 static OcpUvloTelemetry ocpUvloTelemetry;
 static bool capabilitiesRegistered = false;
+
+static void onPulseWidthChanged(const Capability&, void*) {
+    if (!PulseGenerator::setOnTimeUs(pulseWidthUS.value)) {
+        Serial.println("Regular: failed to update pulse width");
+    }
+}
 
 static void updateActualDutyTelemetry() {
     const uint32_t dutyTenthsPercent =

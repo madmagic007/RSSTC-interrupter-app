@@ -2,8 +2,6 @@ package me.madmagic.rsstcinterrupterapp.controlEntries;
 
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
-import android.view.MotionEvent;
 import android.view.View;
 import android.widget.TextView;
 import com.google.android.material.slider.Slider;
@@ -50,8 +48,6 @@ public class NumberCapability extends ControlEntry {
         Integer lastSentValue;
         Runnable sampleSliderValue;
         boolean trackingTouch;
-        boolean cancelingTouch;
-        boolean ignoreTouchUntilRelease;
     }
 
     @Override
@@ -76,19 +72,6 @@ public class NumberCapability extends ControlEntry {
                     (bubble, left, top, right, bottom,
                      oldLeft, oldTop, oldRight, oldBottom) ->
                             updateValueBubble(sliderHolder));
-            holder.slider.setOnTouchListener((sliderView, event) -> {
-                if (sliderHolder.cancelingTouch) {
-                    return false;
-                }
-                if (!sliderHolder.ignoreTouchUntilRelease) {
-                    return false;
-                }
-                if (event.getActionMasked() == MotionEvent.ACTION_UP ||
-                        event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                    sliderHolder.ignoreTouchUntilRelease = false;
-                }
-                return true;
-            });
             sliderHolder.sampleSliderValue = () -> {
                 sendSliderValue(sliderHolder);
                 sliderHolder.handler.postDelayed(
@@ -107,9 +90,7 @@ public class NumberCapability extends ControlEntry {
                 public void onStopTrackingTouch(Slider slider) {
                     sliderHolder.trackingTouch = false;
                     sliderHolder.handler.removeCallbacks(sliderHolder.sampleSliderValue);
-                    if (!sliderHolder.cancelingTouch) {
-                        sendSliderValue(sliderHolder);
-                    }
+                    sendSliderValue(sliderHolder);
                 }
             });
 
@@ -140,25 +121,16 @@ public class NumberCapability extends ControlEntry {
     public void bindViewForRemoteUpdate(
             View view, BiConsumer<String, Integer> callback) {
         ViewHolder holder = (ViewHolder) view.getTag();
-        if (holder != null && holder.entry == this && holder.trackingTouch &&
-                Math.round(holder.slider.getValue()) != value) {
-            holder.cancelingTouch = true;
-            holder.ignoreTouchUntilRelease = true;
-            holder.handler.removeCallbacks(holder.sampleSliderValue);
-
-            long now = SystemClock.uptimeMillis();
-            MotionEvent cancelEvent = MotionEvent.obtain(
-                    now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
-            holder.slider.dispatchTouchEvent(cancelEvent);
-            cancelEvent.recycle();
-
-            holder.trackingTouch = false;
-            holder.cancelingTouch = false;
-        }
+        boolean keepTracking = holder != null &&
+                holder.entry == this && holder.trackingTouch;
         if (holder != null) {
             holder.lastSentValue = value;
         }
         bindView(view, callback);
+        if (keepTracking) {
+            holder.slider.setValue(value);
+            holder.lastSentValue = value;
+        }
     }
 
     private static String formatValue(int rawValue, int decimals) {
