@@ -14,9 +14,13 @@ typedef struct {
 
 class TonePlayer {
     public:
+        using PulseEventCallback = void (*)();
+
         TonePlayer(u8_t outputPin);
         bool begin();
         bool end();
+        static void setPulseEventCallbacks(PulseEventCallback onStart,
+                                           PulseEventCallback onEnd);
         static bool startPlayingSequence(const ToneDataEntry* sequence, u32_t len);
         static void pausePlayingSequence();
         static void resumePlayingSequence();
@@ -65,6 +69,8 @@ class TonePlayer {
         static inline volatile u16_t onTimeUS = 100;
         static inline u8_t minOffTimeUS = 50;
         static inline volatile u16_t pulseSkipWindow = 300;
+        static inline PulseEventCallback pulseStartCallback = nullptr;
+        static inline PulseEventCallback pulseEndCallback = nullptr;
 
         static void stopOutput(bool disableChannels);
         static void IRAM_ATTR stopOutputFromISR(bool disableChannels);

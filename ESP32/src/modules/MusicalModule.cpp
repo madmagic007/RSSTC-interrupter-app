@@ -2,6 +2,7 @@
 
 #include <TrackStore.h>
 #include "BLEEngine.h"
+#include "telemetry/OcpUvloTelemetry.h"
 #include "TonePlayer.h"
 #include "capabilities/ButtonCapability.h"
 #include "capabilities/CapabilityRegistry.h"
@@ -15,17 +16,12 @@
 static constexpr uint8_t OUTPUT_PIN = 14;
 
 static TonePlayer tonePlayer(OUTPUT_PIN);
+static OcpUvloTelemetry ocpUvloTelemetry;
+
 static TrackStore trackStore;
 static std::vector<String> trackNames;
-static EnumCapability selectedTrackCapability("Track");
 static volatile bool trackLoaded = false;
 static String loadedTrackName;
-static NumberCapability onTimeCapability(
-    "On time", 100, 10, 100, &TonePlayer::setOnTimeUs);
-static NumberCapability deadTimeCapability(
-    "Dead time", 300, 5, 500, &TonePlayer::setDeadTimeUs);
-static StringTelemetry trackLoadedTelemetry("Track loaded");
-static BooleanTelemetry playbackTelemetry("Playing");
 static bool trackStoreInitialized = false;
 static bool capabilitiesRegistered = false;
 
@@ -33,6 +29,11 @@ static void onPlay(const Capability& capability, void* context);
 static void onPauseResume(const Capability& capability, void* context);
 static void onStop(const Capability& capability, void* context);
 
+static EnumCapability selectedTrackCapability("Track");
+static NumberCapability onTimeCapability("On time", 100, 10, 100, &TonePlayer::setOnTimeUs);
+static NumberCapability deadTimeCapability("Dead time", 300, 5, 500, &TonePlayer::setDeadTimeUs);
+static StringTelemetry trackLoadedTelemetry("Track loaded");
+static BooleanTelemetry playbackTelemetry("Playing");
 static ButtonCapability playButton("Play", onPlay);
 static ButtonCapability pauseResumeButton("Pause / Resume", onPauseResume);
 static ButtonCapability stopButton("Stop", onStop);
@@ -151,6 +152,9 @@ bool MusicalModule::registerCapabilities() {
             Serial.println("Failed to register playback telemetry");
             return false;
         }
+        if (!ocpUvloTelemetry.registerTelemetry(getName())) {
+            return false;
+        }
         capabilitiesRegistered = true;
     }
 
@@ -163,7 +167,14 @@ bool MusicalModule::setup() {
     TonePlayer::setOnTimeUs(onTimeCapability.value);
     TonePlayer::setDeadTimeUs(deadTimeCapability.value);
 
+    if (!ocpUvloTelemetry.begin()) {
+        return false;
+    }
+    TonePlayer::setPulseEventCallbacks(
+        OcpUvloTelemetry::pulseStarted, OcpUvloTelemetry::pulseEnded);
     if (!tonePlayer.begin()) {
+        TonePlayer::setPulseEventCallbacks(nullptr, nullptr);
+        ocpUvloTelemetry.end();
         Serial.println("Failed to initialize musical playback hardware");
         return false;
     }
@@ -172,6 +183,8 @@ bool MusicalModule::setup() {
 }
 
 void MusicalModule::loop() {
+    ocpUvloTelemetry.update();
+
     if (trackLoaded && !TonePlayer::isSequenceActive() &&
         !TonePlayer::isSequencePaused()) {
         trackStore.unload();
@@ -196,7 +209,9 @@ bool MusicalModule::deactivate() {
     updatePlaybackTelemetry();
 
     const bool playerEnded = tonePlayer.end();
+    TonePlayer::setPulseEventCallbacks(nullptr, nullptr);
+    const bool interruptsDetached = ocpUvloTelemetry.end();
     pinMode(OUTPUT_PIN, OUTPUT);
     digitalWrite(OUTPUT_PIN, LOW);
-    return playerEnded;
+    return playerEnded && interruptsDetached;
 }

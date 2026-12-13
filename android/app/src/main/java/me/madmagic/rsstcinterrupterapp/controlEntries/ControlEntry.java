@@ -42,6 +42,11 @@ public abstract class ControlEntry {
         this.value = value;
     }
 
+    public void bindViewForRemoteUpdate(
+            View view, BiConsumer<String, Integer> callback) {
+        bindView(view, callback);
+    }
+
     public abstract int getViewType();
     public abstract int getLayoutId();
     public abstract void bindView(View view, BiConsumer<String, Integer> callback);

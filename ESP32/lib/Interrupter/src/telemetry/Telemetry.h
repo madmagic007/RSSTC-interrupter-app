@@ -47,4 +47,18 @@ protected:
         serializeJson(document, output);
         return output;
     }
+
+    template <typename T>
+    String toJsonValue(const T& value, uint8_t decimals) const {
+        JsonDocument document;
+        JsonObject object = document.to<JsonObject>();
+        object["name"] = name;
+        object["type"] = static_cast<uint8_t>(type());
+        object["value"] = value;
+        object["decimals"] = decimals;
+
+        String output;
+        serializeJson(document, output);
+        return output;
+    }
 };

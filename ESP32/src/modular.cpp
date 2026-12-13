@@ -3,11 +3,17 @@
 #include "capabilities/CapabilityRegistry.h"
 #include "capabilities/EnumCapability.h"
 #include "modules/ModuleRegistry.h"
+#include "modules/BursterModule.h"
+#include "modules/FixedDutyModule.h"
 #include "modules/MusicalModule.h"
 #include "modules/RegularModule.h"
+#include "modules/SingleShotModule.h"
 
 static RegularModule regularModule("Regular");
 static MusicalModule musicalModule("Musical");
+static FixedDutyModule fixedDutyModule("Fixed Duty");
+static BursterModule bursterModule("Burster");
+static SingleShotModule singleShotModule("Single Shot");
 static volatile bool switchRequested = false;
 
 static EnumCapability selectedModuleCapability("Mode");
@@ -20,7 +26,10 @@ void setup() {
     Serial.begin(115200);
 
     if (!ModuleRegistry::registerModule(regularModule) ||
-        !ModuleRegistry::registerModule(musicalModule)) {
+        !ModuleRegistry::registerModule(musicalModule) ||
+        !ModuleRegistry::registerModule(fixedDutyModule) ||
+        !ModuleRegistry::registerModule(bursterModule) ||
+        !ModuleRegistry::registerModule(singleShotModule)) {
         Serial.println("Failed to register modules");
         return;
     }

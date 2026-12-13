@@ -6,7 +6,7 @@ Capabilities are remotely writable controls. Telemetry values are read-only repo
 
 | Type | Class | Definition-specific data | Behavior |
 | --- | --- | --- | --- |
-| Number | `NumberCapability` | `min`, `max` | Bounded unsigned integer control. Values are clamped to the configured range. |
+| Number | `NumberCapability` | `min`, `max`, `decimals` | Bounded unsigned fixed-point control. Values are clamped to the configured range. |
 | Toggle | `ToggleCapability` | — | Boolean on/off value represented internally as `0` or `1`. |
 | Button | `ButtonCapability` | — | Momentary action. A nonzero write invokes its callback, then the value resets to zero without sending a reset report. |
 | Enum | `EnumCapability` | `options` | Integer index into an ordered list of strings. |
@@ -17,9 +17,10 @@ The basic constructor is:
 
 ```cpp
 NumberCapability pulseWidth("Pulse width", 30, 0, 200);
+NumberCapability duty("Duty (%)", 0, 0, 100, 1);
 ```
 
-The arguments are name, initial/default value, minimum, maximum, and optionally a callback. The value is unsigned; the default maximum is `INT32_MAX`.
+The arguments are name, initial/default value, minimum, maximum, optional callback, and display decimal places (0-2). To specify decimal places without a callback, pass the decimal count as the fifth argument; to specify both, pass decimals as the fifth argument followed by the callback. Values remain unsigned integers on the ESP32 and BLE wire; the decimal count scales their displayed value. For example, with `decimals = 1`, raw value `25` is displayed as `2.5`. Slider bounds and writes use the same scaled integer representation. The value's default maximum is `INT32_MAX`.
 
 The constructor accepts a `Capability::ChangeCallback` with a `Capability&` and context pointer. Convenience overloads accept callbacks taking the new value as `uint32_t` and returning either `void` or `bool`; the return value of the `bool` form is not used as a validation result.
 
@@ -80,7 +81,7 @@ The registry retains registered module capabilities, but its active view exposes
 
 | Type | Class | Value |
 | --- | --- | --- |
-| Number | `NumberTelemetry` | Unsigned numeric value |
+| Number | `NumberTelemetry` | Unsigned fixed-point numeric value with optional `decimals` |
 | Boolean | `BooleanTelemetry` | `true` or `false` |
 | String | `StringTelemetry` | Text |
 
@@ -91,6 +92,6 @@ BLEEngine::registerTelemetry(systemTelemetry);
 BLEEngine::registerTelemetry(moduleTelemetry, getName());
 ```
 
-Call `setValue(...)` on telemetry to update its local value, and `BLEEngine::reportTelemetry(...)` when the Android app should receive the update. Module telemetry is reported only while its module is active.
+`NumberTelemetry` accepts an optional decimal count (0-2), using the same scaled integer representation as number capabilities. For example, raw value `100` with one decimal place displays as `10.0`. Call `setValue(...)` on telemetry to update its local value, and `BLEEngine::reportTelemetry(...)` when the Android app should receive the update. Module telemetry is reported only while its module is active.
 
 See [BLE protocol](./ble.md) for definition and update payload details.

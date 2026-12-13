@@ -28,6 +28,8 @@ import me.madmagic.rsstcinterrupterapp.telemetryValues.TelemetryAdapter;
 public class MainActivity extends AppCompatActivity {
 
     private static final String TELEMETRY_SPLIT_PREFERENCE = "telemetry_split";
+    private static final String TELEMETRY_SPLIT_SCOPED_PREFIX = "telemetry_split_scoped_";
+    private static final String AUTO_SCAN_PREFERENCE = "auto_scan_at_startup";
     private static final float DEFAULT_TELEMETRY_SPLIT = 0.68f;
     private static final float MIN_TELEMETRY_SPLIT = 0.42f;
     private static final float MAX_TELEMETRY_SPLIT = 0.82f;
@@ -36,6 +38,10 @@ public class MainActivity extends AppCompatActivity {
     private ControlAdapter controlAdapter;
     private TelemetryAdapter telemetryAdapter;
     private float telemetrySplit;
+    private String connectedDeviceAddress;
+    private String activeModule;
+    private boolean autoScanAtStartup;
+    private boolean autoConnectFirstDevice;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,8 +76,10 @@ public class MainActivity extends AppCompatActivity {
         Guideline telemetryStart = findViewById(R.id.telemetryStart);
         View divider = findViewById(R.id.telemetryDivider);
         View telemetryBoundary = findViewById(R.id.telemetryBoundary);
-        telemetrySplit = getPreferences(MODE_PRIVATE)
-                .getFloat(TELEMETRY_SPLIT_PREFERENCE, DEFAULT_TELEMETRY_SPLIT);
+        autoScanAtStartup = getPreferences(MODE_PRIVATE)
+                .getBoolean(AUTO_SCAN_PREFERENCE, true);
+        autoConnectFirstDevice = autoScanAtStartup;
+        telemetrySplit = loadTelemetrySplit(null, null);
         telemetrySplit = clampTelemetrySplit(telemetrySplit);
         telemetryStart.setGuidelinePercent(telemetrySplit);
         configureDraggableDivider(telemetryStart, divider);
@@ -91,15 +99,28 @@ public class MainActivity extends AppCompatActivity {
                 drawerLayout.openDrawer(GravityCompat.END);
                 return true;
             }
+
             return false;
         });
 
-        ScanResultPopup popup = new ScanResultPopup(this) {
+        ScanResultPopup popup = new ScanResultPopup(
+                this, autoScanAtStartup, enabled -> {
+                    autoScanAtStartup = enabled;
+                    getPreferences(MODE_PRIVATE).edit()
+                            .putBoolean(AUTO_SCAN_PREFERENCE, enabled)
+                            .apply();
+                }) {
             @Override
             protected void onDeviceSelected(BluetoothDevice device) {
                 bleViewModel.connect(device);
             }
         };
+        View.OnClickListener openScanPopup = view -> {
+            popup.clearDevices();
+            bleViewModel.startScanning();
+            popup.show();
+        };
+        topAppBar.setOnClickListener(openScanPopup);
 
         ListView listContainer = findViewById(R.id.valuesContainer);
         ListView telemetryList = findViewById(R.id.telemetryContainer);
@@ -158,17 +179,34 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onScanResult(ScanResult scanResult) {
                 BluetoothDevice device = scanResult.getDevice();
-                String str = String.format("%s, (%s)", device.getName(), device.getAddress());
-                runOnUiThread(() -> popup.addDevice(str, device));
+                runOnUiThread(() -> {
+                    if (autoConnectFirstDevice) {
+                        autoConnectFirstDevice = false;
+                        bleViewModel.stopScanning();
+                        bleViewModel.connect(device);
+                        return;
+                    }
+                    String str = String.format(
+                            "%s, (%s)", device.getName(), device.getAddress());
+                    popup.addDevice(str, device);
+                });
             }
 
             @Override
-            public void onConnectionStateChanged(boolean connected, String name) {
+            public void onConnectionStateChanged(
+                    boolean connected, String name, String address) {
                 runOnUiThread(() -> {
                     topAppBar.setTitle(
                             connected && name != null && !name.isEmpty()
                                     ? name
                                     : getString(R.string.no_interrupter_connected));
+                    connectedDeviceAddress = connected ? address : null;
+                    activeModule = null;
+                    if (connected) {
+                        telemetrySplit = loadTelemetrySplit(
+                                connectedDeviceAddress, null);
+                        telemetryStart.setGuidelinePercent(telemetrySplit);
+                    }
                     listContainer.setVisibility(View.GONE);
                     telemetryList.setVisibility(View.GONE);
                     divider.setVisibility(View.GONE);
@@ -179,13 +217,23 @@ public class MainActivity extends AppCompatActivity {
                     }
                 });
             }
+
+            @Override
+            public void onActiveModuleChanged(String module) {
+                runOnUiThread(() -> {
+                    activeModule = module;
+                    if (connectedDeviceAddress != null) {
+                        telemetrySplit = loadTelemetrySplit(
+                                connectedDeviceAddress, activeModule);
+                        telemetryStart.setGuidelinePercent(telemetrySplit);
+                    }
+                });
+            }
         });
 
         navigationView.setNavigationItemSelectedListener(item -> {
             if (item.getItemId() == R.id.actionScan) {
-                popup.clearDevices();
-                bleViewModel.startScanning();
-                popup.show();
+                openScanPopup.onClick(navigationView);
             } else if (item.getItemId() == R.id.actionMenu) {
                 new androidx.appcompat.app.AlertDialog.Builder(this)
                         .setMessage(R.string.no_actions_available)
@@ -220,21 +268,56 @@ public class MainActivity extends AppCompatActivity {
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
-                        getPreferences(MODE_PRIVATE).edit()
-                                .putFloat(TELEMETRY_SPLIT_PREFERENCE, telemetrySplit)
-                                .apply();
+                        saveTelemetrySplit();
                         view.performClick();
                         return true;
                     case MotionEvent.ACTION_CANCEL:
-                        getPreferences(MODE_PRIVATE).edit()
-                                .putFloat(TELEMETRY_SPLIT_PREFERENCE, telemetrySplit)
-                                .apply();
+                        saveTelemetrySplit();
                         return true;
                     default:
                         return false;
                 }
             }
         });
+    }
+
+    private float loadTelemetrySplit(String deviceAddress, String module) {
+        android.content.SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        if (deviceAddress == null) {
+            return clampTelemetrySplit(preferences.getFloat(
+                    TELEMETRY_SPLIT_PREFERENCE, DEFAULT_TELEMETRY_SPLIT));
+        }
+
+        String key = getScopedTelemetrySplitPreference(deviceAddress, module);
+        float fallback = preferences.getFloat(
+                TELEMETRY_SPLIT_PREFERENCE, DEFAULT_TELEMETRY_SPLIT);
+        return clampTelemetrySplit(preferences.getFloat(key, fallback));
+    }
+
+    private void saveTelemetrySplit() {
+        android.content.SharedPreferences preferences = getPreferences(MODE_PRIVATE);
+        if (connectedDeviceAddress == null) {
+            preferences.edit()
+                    .putFloat(TELEMETRY_SPLIT_PREFERENCE, telemetrySplit)
+                    .apply();
+            return;
+        }
+
+        preferences.edit()
+                .putFloat(
+                        getScopedTelemetrySplitPreference(
+                                connectedDeviceAddress, activeModule),
+                        telemetrySplit)
+                .apply();
+    }
+
+    private static String getScopedTelemetrySplitPreference(
+            String deviceAddress, String module) {
+        String scope = deviceAddress + "\u0000" + (module == null ? "" : module);
+        String encodedScope = android.util.Base64.encodeToString(
+                scope.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                android.util.Base64.NO_WRAP | android.util.Base64.URL_SAFE);
+        return TELEMETRY_SPLIT_SCOPED_PREFIX + encodedScope;
     }
 
     private static float clampTelemetrySplit(float split) {
@@ -255,7 +338,10 @@ public class MainActivity extends AppCompatActivity {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
                 == PackageManager.PERMISSION_GRANTED) {
 
-            bleViewModel.startScanning();
+            if (autoScanAtStartup) {
+                autoConnectFirstDevice = true;
+                bleViewModel.startScanning();
+            }
             return;
         };
 
@@ -279,7 +365,10 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
 
-            if (!granted) {
+            if (granted && autoScanAtStartup) {
+                autoConnectFirstDevice = true;
+                bleViewModel.startScanning();
+            } else if (!granted) {
                 requestBluetoothPermissionsIfNot();
             }
         }

@@ -1,7 +1,10 @@
 #include "NumberTelemetry.h"
 
-NumberTelemetry::NumberTelemetry(const String& telemetryName, uint32_t initialValue)
-    : Telemetry(telemetryName), value(initialValue) {}
+NumberTelemetry::NumberTelemetry(const String& telemetryName,
+                                 uint32_t initialValue,
+                                 uint8_t decimalPlaces)
+    : Telemetry(telemetryName), decimals(decimalPlaces),
+      value(initialValue) {}
 
 bool NumberTelemetry::setValue(uint32_t candidate) {
     value = candidate;
@@ -18,5 +21,5 @@ TelemetryType NumberTelemetry::type() const {
 
 String NumberTelemetry::toJson() const {
     const uint32_t currentValue = value;
-    return toJsonValue(currentValue);
+    return toJsonValue(currentValue, decimals);
 }

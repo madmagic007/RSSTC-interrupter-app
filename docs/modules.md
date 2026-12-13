@@ -78,14 +78,25 @@ The Android app receives a fresh definition snapshot after switching. It retains
 
 ## Bundled modules and build environments
 
-`RegularModule` and `MusicalModule` are implemented under `ESP32/src/modules/`. Their names can be supplied when constructing them (for example, `RegularModule regularModule("Regular")` in `modular.cpp`); standalone builds omit the argument and use the default names. The `regular` and `musical` environments use these same implementations through standalone Arduino entry points, so they can be built independently without a module manager.
+`RegularModule`, `MusicalModule`, `FixedDutyModule`, `BursterModule`, and `SingleShotModule` are implemented under `ESP32/src/modules/`. Their names can be supplied when constructing them (for example, `RegularModule regularModule("Regular")` in `modular.cpp`); standalone builds omit the argument and use the default names. The `regular`, `musical`, `fixed-duty`, `burster`, and `single-shot` environments use these same implementations through standalone Arduino entry points, so they can be built independently without a module manager.
 
-The `modular` environment registers both modules, activates `Regular` at boot, and offers system-scoped `Mode` and `Switch mode` controls. The app receives Regular's controls when it requests definitions; choose another mode and press the switch button to change modes.
+The `modular` environment registers all five modules, activates `Regular` at boot, and offers system-scoped `Mode` and `Switch mode` controls. The app receives the active module's controls when it requests definitions; choose another mode and press the switch button to change modes.
+
+- `Fixed Duty` provides `BPS` (16-200) and `Duty (%)` (0.0-10.0%, with one decimal place). Zero duty produces a 0 us pulse and leaves the output low. A safety override enforces a 1000 us maximum pulse width: unsafe duty increases are rejected and the last safe value is reported back; lowering BPS automatically reduces duty when needed to remain within the limit. The module uses the MCPWM-based `PulseGenerator`.
+- `Regular` reports calculated actual duty (`Pulse width × BPS`) as `Actual duty (%)`, with one decimal place. This is derived from the configured pulse width and rate.
+- `Burster` provides burst duration (0-1,000 us), bursts per second (0-200), and pulses per burst (2-10). Each burst starts with an ON slot and alternates OFF gaps, ending ON. Pulse ON time is capped at 50 us and has a 10 us minimum; the remaining burst duration is distributed across OFF gaps, each at least 50 us. For active output, the chosen duration and pulse count must leave room for a valid ON time and the minimum OFF gaps. A zero duration or burst rate disables output. Unsafe capability updates are rejected and the last accepted value is reported back. At the maximum pulse count and burst rate, the 50 us ON-time cap limits average duty to 10%.
+- `Burster` reports calculated telemetry for pulse ON time (us), average actual pulses per second (`pulses per burst × bursts per second`), and actual duty. It also reports the equivalent continuous pulse rate at the in-burst cadence and the duty that rate would produce. Duty values display as percentages with one decimal place (for example `10.0%`). These are calculated values, not pulse counts measured from the output.
+- `Single Shot` provides a `Pulse width (us)` slider from 0 to 1,000 and a `Fire` button. Each press starts one MCPWM-timed pulse; zero width does nothing. The timer stops itself at the end of the pulse.
+
+All selectable modules include shared UVLO trip-count and average OCP trips-per-pulse telemetry. The average is calculated over the most recent ten output pulses and displayed to one decimal place. Regular additionally reports the total OCP trip count; Fixed Duty, Burster, and Musical omit that total. The shared `OcpUvloTelemetry` helper owns the common GPIO interrupts, pulse-window accounting, and reporting.
 
 Build from the `ESP32/` directory:
 
 ```sh
 pio run -e regular
 pio run -e musical
+pio run -e fixed-duty
+pio run -e burster
+pio run -e single-shot
 pio run -e modular
 ```
