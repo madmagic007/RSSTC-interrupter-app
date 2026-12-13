@@ -79,7 +79,7 @@ public class ControlAdapter extends BaseAdapter {
 
             View row = listView.getChildAt(position - firstVisiblePosition);
             if (row != null) {
-                entry.bindView(row, callback);
+                entry.bindViewForRemoteUpdate(row, callback);
             }
             return;
         }

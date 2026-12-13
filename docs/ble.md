@@ -29,7 +29,7 @@ Capability definitions and telemetry definitions are sent on their respective ch
 5. Active-module definitions, one object per notification.
 6. A module `definitions_complete` marker.
 
-Definitions include stable `id` and `scope` fields. Module definitions also include `module`. IDs use `system:<name>` or `module:<module-name>:<name>`. Scope metadata lets the host keep system definitions while replacing module definitions.
+Definitions include stable `id` and `scope` fields. Module definitions also include `module`. Number capability and telemetry definitions include `decimals` (0-2; omitted by older firmware, interpreted as 0). Numeric values are unsigned scaled integers: the displayed number is the wire value divided by 10 to the power of `decimals`. For example, value `100` with `decimals: 1` is displayed as `10.0`. IDs use `system:<name>` or `module:<module-name>:<name>`. Scope metadata lets the host keep system definitions while replacing module definitions.
 
 The current implementation spaces definition notifications by 100 ms. The MTU is requested as 247 by the ESP32 and Android clients, but the negotiated MTU can be lower. JSON definitions are not fragmented at the application layer, so a definition must fit within the negotiated notification payload.
 

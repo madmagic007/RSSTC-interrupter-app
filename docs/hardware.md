@@ -9,7 +9,9 @@ Builds are defined in `ESP32/platformio.ini`:
 | `regular` | Regular configurable pulse train using MCPWM. |
 | `mains-ramped` | Zero-cross-triggered pulses for mains-ramped QCW coils. |
 | `musical` | Playback of stored tone sequences. |
-| `modular` | One firmware image containing selectable Regular and Musical modules. |
+| `fixed-duty` | 0-200 BPS pulse output with 0-10% duty control. |
+| `burster` | Repeating groups of evenly spaced pulses. |
+| `modular` | One firmware image containing selectable Regular, Musical, Fixed Duty, and Burster modules. |
 | `test` | Test entry point. |
 
 Run `pio run -e <environment>` from `ESP32/`.
@@ -25,6 +27,10 @@ For regular pulse trains, use `PulseGenerator`. It uses ESP32 MCPWM hardware to 
 `Interrupter` provides GPIO interrupt registration and a hardware timer for timing-sensitive work. Interrupt callbacks execute in interrupt context, so their execution should be short and safe for that context. CPU interrupt timing includes software and interrupt latency.
 
 Use the hardware pulse generator for pulse edges where consistent timing is required; use software interrupts/timers for synchronization and event handling.
+
+`Fixed Duty` uses the MCPWM-based `PulseGenerator` for hardware-timed edges, with duty in 0.1% increments converted to pulse width for each selected BPS. A safety override limits pulse width to 1000 us, scales duty down if BPS is lowered, and rejects duty increases that would exceed the limit. `Burster` uses a GPTimer ISR to schedule the burst edges; unlike MCPWM-generated regular pulses, these edges include CPU interrupt latency. Burster supports 2-10 pulses per burst, bursts up to 1,000 us, and pulse ON times up to 50 us. Active settings must leave at least 50 us OFF between pulses; unsafe duration/count combinations are rejected. At maximum pulse count and burst rate, this caps average duty at 10%. Its reported pulse rates and duty values are calculated from the selected settings. Both duty telemetry values display as percentages with one decimal place.
+
+Selectable modules share UVLO and OCP reporting through `OcpUvloTelemetry`: total UVLO trips and the rolling average OCP trips per output pulse (last ten pulses). Regular also includes total OCP trips.
 
 ## Musical playback
 

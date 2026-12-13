@@ -55,7 +55,7 @@ private:
                            bool runBeforeChange, bool reportToRemote);
 
     static inline std::map<String, Registration> capabilities;
-    static inline List registrationOrder;
+    static inline std::vector<const Registration*> registrationOrder;
     static inline List activeCapabilities;
     static inline String activeModuleName;
     static inline BeforeChangeCallback beforeChangeCallback = nullptr;

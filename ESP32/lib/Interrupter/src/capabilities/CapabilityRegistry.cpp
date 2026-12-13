@@ -26,9 +26,9 @@ bool CapabilityRegistry::registerCapability(Capability& capability,
         return capabilities[identifier].capability == &capability;
     }
 
-    capabilities.emplace(identifier, Registration{
+    auto registration = capabilities.emplace(identifier, Registration{
         &capability, identifier, system ? String() : moduleName});
-    registrationOrder.push_back(&capability);
+    registrationOrder.push_back(&registration.first->second);
     rebuildActiveList();
     return true;
 }
@@ -193,11 +193,10 @@ String CapabilityRegistry::valueJson(const Capability& capability) {
 
 void CapabilityRegistry::rebuildActiveList() {
     activeCapabilities.clear();
-    for (const auto& entry : capabilities) {
-        const Registration& registration = entry.second;
-        if (registration.module.isEmpty() ||
-            registration.module == activeModuleName) {
-            activeCapabilities.push_back(registration.capability);
+    for (const Registration* registration : registrationOrder) {
+        if (registration->module.isEmpty() ||
+            registration->module == activeModuleName) {
+            activeCapabilities.push_back(registration->capability);
         }
     }
 }

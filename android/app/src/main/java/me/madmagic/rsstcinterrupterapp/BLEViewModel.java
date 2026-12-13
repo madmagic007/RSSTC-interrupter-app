@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 public class BLEViewModel extends AndroidViewModel implements BLEManager.Listener {
@@ -30,7 +31,8 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
         void onTelemetryValueChanged(String name);
         void onDefinitionsComplete(boolean hasCapabilities, boolean hasTelemetry);
         void onScanResult(ScanResult scanResult);
-        void onConnectionStateChanged(boolean connected, String name);
+        void onConnectionStateChanged(boolean connected, String name, String address);
+        void onActiveModuleChanged(String module);
     }
 
     private final BLEManager bleManager;
@@ -48,6 +50,7 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
     private volatile UiListener uiListener;
     private volatile String connectedDeviceName;
     private String connectedDeviceAddress;
+    private String activeModule;
     private volatile boolean connected;
     private boolean capabilityDefinitionsComplete;
     private boolean telemetryDefinitionsComplete;
@@ -62,7 +65,11 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
         uiListener = listener;
         if (listener == null) return;
 
-        listener.onConnectionStateChanged(connected, connectedDeviceName);
+        listener.onConnectionStateChanged(
+                connected, connectedDeviceName, connectedDeviceAddress);
+        if (activeModule != null) {
+            listener.onActiveModuleChanged(activeModule);
+        }
         listener.onCapabilitiesChanged();
         listener.onTelemetryChanged();
         if (areAllDefinitionsComplete()) {
@@ -126,10 +133,12 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
                     stagedCapabilities.clear();
                     stagedCapabilityEntries.clear();
                     stagedCapabilityModule = data.optString("module", "");
+                    setActiveModule(stagedCapabilityModule);
                     return;
                 }
                 if ("begin".equals(data.optString("snapshot")) &&
                         "system".equals(data.optString("scope"))) {
+                    setActiveModule(null);
                     capabilityDefinitionsComplete = false;
                     telemetryDefinitionsComplete = false;
                     return;
@@ -184,10 +193,12 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
                     stagedTelemetry.clear();
                     stagedTelemetryEntries.clear();
                     stagedTelemetryModule = data.optString("module", "");
+                    setActiveModule(stagedTelemetryModule);
                     return;
                 }
                 if ("begin".equals(data.optString("snapshot")) &&
                         "system".equals(data.optString("scope"))) {
+                    setActiveModule(null);
                     telemetryDefinitionsComplete = false;
                     return;
                 }
@@ -280,6 +291,15 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
         }
     }
 
+    private void setActiveModule(String module) {
+        if (Objects.equals(module, activeModule)) return;
+        activeModule = module;
+        UiListener listener = uiListener;
+        if (listener != null) {
+            listener.onActiveModuleChanged(module);
+        }
+    }
+
     @Override
     public void onScanResult(ScanResult scanResult) {
         UiListener listener = uiListener;
@@ -310,6 +330,7 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
                 stagedTelemetryEntries.clear();
                 stagedCapabilityModule = null;
                 stagedTelemetryModule = null;
+                activeModule = null;
                 capabilityDefinitionsComplete = false;
                 telemetryDefinitionsComplete = false;
             }
@@ -319,7 +340,11 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
 
             UiListener listener = uiListener;
             if (listener != null) {
-                listener.onConnectionStateChanged(connected, connectedDeviceName);
+                listener.onConnectionStateChanged(
+                        connected, connectedDeviceName, connectedDeviceAddress);
+                if (newConnection || !connected) {
+                    listener.onActiveModuleChanged(null);
+                }
                 if (!connected) {
                     listener.onCapabilitiesChanged();
                     listener.onTelemetryChanged();

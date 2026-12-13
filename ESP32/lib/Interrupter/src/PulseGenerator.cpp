@@ -50,7 +50,7 @@ bool PulseGenerator::begin(uint8_t pin, uint32_t bps, uint32_t onTimeUs, uint32_
     }
 
     if (maxBPS < MIN_BPS || maxBPS > 1000 ||
-        maxOnTime > 200 ||
+        maxOnTime > MAX_TIMER_PERIOD_TICKS ||
         bps < MIN_BPS || bps > maxBPS ||
         onTimeUs > maxOnTime) {
         return false;

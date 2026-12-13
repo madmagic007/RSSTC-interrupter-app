@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.Spinner;
 import androidx.constraintlayout.widget.ConstraintLayout;
 
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 public class ScanResultPopup extends AlertDialog {
 
@@ -25,7 +27,9 @@ public class ScanResultPopup extends AlertDialog {
     private final Button selectButton;
     private final ArrayAdapter<String> adapter;
 
-    public ScanResultPopup(Context context) {
+    public ScanResultPopup(
+            Context context, boolean autoConnectAtStartup,
+            Consumer<Boolean> onAutoConnectAtStartupChanged) {
         super(context);
 
         LayoutInflater inflater = LayoutInflater.from(context);
@@ -34,6 +38,10 @@ public class ScanResultPopup extends AlertDialog {
 
         spinner = layout.findViewById(R.id.spinner);
         selectButton = layout.findViewById(R.id.btnSelect);
+        CheckBox autoConnectCheckBox = layout.findViewById(R.id.autoConnectAtStartup);
+        autoConnectCheckBox.setChecked(autoConnectAtStartup);
+        autoConnectCheckBox.setOnCheckedChangeListener(
+                (button, checked) -> onAutoConnectAtStartupChanged.accept(checked));
         adapter = new ArrayAdapter<>(context, android.R.layout.simple_spinner_item, deviceLabels);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);

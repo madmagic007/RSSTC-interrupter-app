@@ -4,6 +4,12 @@ TonePlayer::TonePlayer(u8_t outputPin) {
     outputPinMask = 1UL << outputPin;
 }
 
+void TonePlayer::setPulseEventCallbacks(PulseEventCallback onStart,
+                                        PulseEventCallback onEnd) {
+    pulseStartCallback = onStart;
+    pulseEndCallback = onEnd;
+}
+
 bool TonePlayer::begin() {
     if (sequenceTimer != nullptr && gpioTimer != nullptr &&
         mcpwmTimers[0] != nullptr && mcpwmTimers[1] != nullptr &&
@@ -270,12 +276,18 @@ void IRAM_ATTR TonePlayer::handleGpio() {
     if (!gpioState) {
         GPIO.out_w1ts.val = outputPinMask;
         gpioState = true;
+        if (pulseStartCallback != nullptr) {
+            pulseStartCallback();
+        }
 
         timerWrite(gpioTimer, 0);
         timerAlarm(gpioTimer, onTimeUS, false, 0);
     } else {
         GPIO.out_w1tc.val = outputPinMask;
         gpioState = false;
+        if (pulseEndCallback != nullptr) {
+            pulseEndCallback();
+        }
 
         if (pendingPulses > 0) {
             timerWrite(gpioTimer, 0);
@@ -304,6 +316,9 @@ void IRAM_ATTR TonePlayer::stopOutputFromISR(bool disableChannels) {
 void IRAM_ATTR TonePlayer::resetOutputState(bool disableChannels) {
     if (gpioTimer != nullptr) {
         timerStop(gpioTimer);
+    }
+    if (gpioState && pulseEndCallback != nullptr) {
+        pulseEndCallback();
     }
     GPIO.out_w1tc.val = outputPinMask;
     gpioState = false;
