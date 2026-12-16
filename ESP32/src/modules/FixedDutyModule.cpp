@@ -67,10 +67,14 @@ static void onOutputSettingChanged(const Capability&, void*) {
     if (!outputInitialized) {
         return;
     }
-    if (!PulseGenerator::set(
-            bpsCapability.value,
-            pulseWidthForDuty(bpsCapability.value, dutyCapability.value))) {
+    const uint32_t pulseWidthUs =
+        pulseWidthForDuty(bpsCapability.value, dutyCapability.value);
+    if (!PulseGenerator::setFrequency(bpsCapability.value, pulseWidthUs)) {
         Serial.println("Fixed Duty: failed to update pulse generator");
+        return;
+    }
+    if (pulseWidthUs > 0 && !PulseGenerator::start()) {
+        Serial.println("Fixed Duty: failed to start pulse generator");
     }
 }
 
@@ -100,9 +104,10 @@ bool FixedDutyModule::setup() {
     }
     if (!PulseGenerator::setPulseEventCallbacks(
             OcpUvloTelemetry::pulseStarted, OcpUvloTelemetry::pulseEnded) ||
-        !PulseGenerator::begin(
-            OUTPUT_PIN, bpsCapability.value, 0, bpsCapability.max,
-            MAX_PULSE_WIDTH_US)) {
+        !PulseGenerator::beginFrequency(
+            OUTPUT_PIN, bpsCapability.value,
+            pulseWidthForDuty(bpsCapability.value, dutyCapability.value)) ||
+        (dutyCapability.value > 0 && !PulseGenerator::start())) {
         ocpUvloTelemetry.end();
         Serial.println("Fixed Duty: failed to initialize pulse generator");
         return false;
