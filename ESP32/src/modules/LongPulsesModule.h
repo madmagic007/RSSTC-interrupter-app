@@ -2,9 +2,9 @@
 
 #include <modules/Module.h>
 
-class FixedDutyModule final : public Module {
+class LongPulsesModule final : public Module {
 public:
-    explicit FixedDutyModule(const String& name = "Fixed Duty")
+    explicit LongPulsesModule(const String& name = "Long pulses")
         : Module(name) {}
 
     bool registerCapabilities() override;

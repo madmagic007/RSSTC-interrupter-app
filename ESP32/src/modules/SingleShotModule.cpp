@@ -18,7 +18,7 @@ static portMUX_TYPE stopFailureMux = portMUX_INITIALIZER_UNLOCKED;
 static void firePulse(const Capability&, void*);
 static void onSingleShotPulseEnded();
 static NumberCapability pulseWidthCapability(
-    "Pulse width (us)", 100, 0, 1000);
+    "Pulse width (us)", 100, 0, 3000);
 static ButtonCapability fireButton("Fire", firePulse);
 
 static void firePulse(const Capability& capability, void*) {

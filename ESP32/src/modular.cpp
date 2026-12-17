@@ -4,14 +4,14 @@
 #include "capabilities/EnumCapability.h"
 #include "modules/ModuleRegistry.h"
 #include "modules/BursterModule.h"
-#include "modules/FixedDutyModule.h"
+#include "modules/LongPulsesModule.h"
 #include "modules/MusicalModule.h"
 #include "modules/RegularModule.h"
 #include "modules/SingleShotModule.h"
 
 static RegularModule regularModule("Regular");
 static MusicalModule musicalModule("Musical");
-static FixedDutyModule fixedDutyModule("Fixed Duty");
+static LongPulsesModule longPulsesModule("Long pulses");
 static BursterModule bursterModule("Burster");
 static SingleShotModule singleShotModule("Single Shot");
 static volatile bool switchRequested = false;
@@ -27,7 +27,7 @@ void setup() {
 
     if (!ModuleRegistry::registerModule(regularModule) ||
         !ModuleRegistry::registerModule(musicalModule) ||
-        !ModuleRegistry::registerModule(fixedDutyModule) ||
+        !ModuleRegistry::registerModule(longPulsesModule) ||
         !ModuleRegistry::registerModule(bursterModule) ||
         !ModuleRegistry::registerModule(singleShotModule)) {
         Serial.println("Failed to register modules");
