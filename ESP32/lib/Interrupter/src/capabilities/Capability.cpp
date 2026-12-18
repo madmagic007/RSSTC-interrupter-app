@@ -50,7 +50,12 @@ void Capability::invokeChangeCallback() const {
     }
 }
 
-void Capability::writeParams(JsonDocument& document) const {
+const std::vector<String>* Capability::enumOptions() const {
+    return nullptr;
+}
+
+void Capability::writeParams(JsonDocument& document,
+                             bool) const {
     document["name"] = name;
     document["type"] = static_cast<uint8_t>(type());
     document["value"] = value;
@@ -78,9 +83,10 @@ String Capability::getValueJson() const {
 }
 
 String Capability::getDefinitionJson(const String& id, const String& scope,
-                                     const String& module) const {
+                                     const String& module,
+                                     bool includeEnumOptions) const {
     JsonDocument document;
-    writeParams(document);
+    writeParams(document, includeEnumOptions);
     document["id"] = id;
     document["scope"] = scope;
     if (!module.isEmpty()) {

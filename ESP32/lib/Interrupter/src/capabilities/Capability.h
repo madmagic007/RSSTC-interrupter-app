@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <functional>
+#include <vector>
 
 #include "CapabilityType.h"
 
@@ -18,9 +19,11 @@ public:
     String getDefinitionJson() const;
     String getValueJson() const;
     String getDefinitionJson(const String& id, const String& scope,
-                             const String& module) const;
+                             const String& module,
+                             bool includeEnumOptions = true) const;
     String getValueJson(const String& id, const String& scope,
                         const String& module) const;
+    virtual const std::vector<String>* enumOptions() const;
 
     String name;
     uint32_t value;
@@ -32,7 +35,8 @@ protected:
 
     virtual CapabilityType type() const = 0;
     virtual uint32_t normalizeValue(uint32_t candidate) const;
-    virtual void writeParams(JsonDocument& document) const;
+    virtual void writeParams(JsonDocument& document,
+                             bool includeEnumOptions = true) const;
     void setMemberChangeCallback(std::function<void(const Capability&)> callback);
 
 private:

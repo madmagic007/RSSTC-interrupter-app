@@ -31,9 +31,13 @@ CapabilityType EnumCapability::type() const {
     return CapabilityType::Enum;
 }
 
-void EnumCapability::writeParams(JsonDocument& document) const {
-    Capability::writeParams(document);
+void EnumCapability::writeParams(JsonDocument& document,
+                                 bool includeEnumOptions) const {
+    Capability::writeParams(document, includeEnumOptions);
 
+    if (!includeEnumOptions) {
+        return;
+    }
     JsonArray optionsArray = document["options"].to<JsonArray>();
     for (const String& option : values) {
         optionsArray.add(option);

@@ -2,6 +2,105 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+namespace {
+
+constexpr size_t MAX_DEFINITION_NOTIFICATION_BYTES = 220;
+
+String makeEnumOptionsChunk(const String& id, size_t index, size_t count,
+                            const std::vector<String>& options,
+                            size_t first, size_t last) {
+    JsonDocument document;
+    document["enum_options_chunk"] = true;
+    document["id"] = id;
+    document["chunk_index"] = index;
+    document["chunk_count"] = count;
+    JsonArray values = document["options"].to<JsonArray>();
+    for (size_t optionIndex = first; optionIndex < last; ++optionIndex) {
+        values.add(options[optionIndex]);
+    }
+
+    String json;
+    serializeJson(document, json);
+    return json;
+}
+
+bool publishCapabilityDefinition(BLECharacteristic* characteristic,
+                                const Capability& capability) {
+    const String id = CapabilityRegistry::id(capability);
+    const String scope = CapabilityRegistry::scope(capability);
+    const String module = CapabilityRegistry::module(capability);
+    const String definition =
+        capability.getDefinitionJson(id, scope, module);
+    if (definition.length() <= MAX_DEFINITION_NOTIFICATION_BYTES) {
+        characteristic->setValue(definition);
+        characteristic->notify();
+        return true;
+    }
+
+    const std::vector<String>* options = capability.enumOptions();
+    if (options == nullptr || options->empty()) {
+        Serial.println("Capability definition exceeds BLE notification limit: " + id);
+        return false;
+    }
+
+    std::vector<std::pair<size_t, size_t>> chunks;
+    size_t chunkStart = 0;
+    for (size_t optionIndex = 0; optionIndex < options->size(); ++optionIndex) {
+        const String candidate = makeEnumOptionsChunk(
+            id, UINT32_MAX, UINT32_MAX, *options, chunkStart, optionIndex + 1);
+        if (candidate.length() > MAX_DEFINITION_NOTIFICATION_BYTES) {
+            if (chunkStart == optionIndex) {
+                Serial.println("Enum option exceeds BLE notification limit: " + id);
+                return false;
+            }
+            chunks.emplace_back(chunkStart, optionIndex);
+            chunkStart = optionIndex;
+            const String singleOption = makeEnumOptionsChunk(
+                id, UINT32_MAX, UINT32_MAX, *options, chunkStart, optionIndex + 1);
+            if (singleOption.length() > MAX_DEFINITION_NOTIFICATION_BYTES) {
+                Serial.println("Enum option exceeds BLE notification limit: " + id);
+                return false;
+            }
+        }
+    }
+    chunks.emplace_back(chunkStart, options->size());
+
+    JsonDocument metadata;
+    if (deserializeJson(metadata, capability.getDefinitionJson(
+            id, scope, module, false))) {
+        Serial.println("Failed to build chunked enum definition: " + id);
+        return false;
+    }
+    metadata["options_chunked"] = true;
+    metadata["option_count"] = options->size();
+    metadata["chunk_count"] = chunks.size();
+    String metadataJson;
+    serializeJson(metadata, metadataJson);
+    if (metadataJson.length() > MAX_DEFINITION_NOTIFICATION_BYTES) {
+        Serial.println("Enum definition metadata exceeds BLE notification limit: " + id);
+        return false;
+    }
+
+    characteristic->setValue(metadataJson);
+    characteristic->notify();
+    delay(100);
+    for (size_t chunkIndex = 0; chunkIndex < chunks.size(); ++chunkIndex) {
+        const String chunk = makeEnumOptionsChunk(
+            id, chunkIndex, chunks.size(), *options,
+            chunks[chunkIndex].first, chunks[chunkIndex].second);
+        if (chunk.length() > MAX_DEFINITION_NOTIFICATION_BYTES) {
+            Serial.println("Chunked enum definition exceeds BLE notification limit: " + id);
+            return false;
+        }
+        characteristic->setValue(chunk);
+        characteristic->notify();
+        delay(100);
+    }
+    return true;
+}
+
+}  // namespace
+
 void BLEEngine::resetControlMessageIds() {
     lastControlMessageId = 0;
     hasControlMessageId = false;
@@ -21,7 +120,9 @@ void BLEEngine::definitionsRequestTask(void*) {
     uint8_t request;
     if (xQueueReceive(definitionsRequestQueue, &request, 0) == pdTRUE &&
         request == 1) {
-        BLEEngine::publishCapabilitySnapshot();
+        if (!BLEEngine::publishCapabilitySnapshot()) {
+            Serial.println("Capability snapshot could not be fully sent");
+        }
         BLEEngine::publishTelemetrySnapshot();
     }
 
@@ -38,28 +139,33 @@ bool BLEEngine::registerCapability(Capability& capability,
 }
 
 void BLEEngine::reportCapabilityDefinitions() {
-    publishCapabilitySnapshot();
+    if (!publishCapabilitySnapshot()) {
+        Serial.println("Capability snapshot could not be fully sent");
+    }
 }
 
-void BLEEngine::publishCapabilitySnapshot() {
+bool BLEEngine::publishCapabilitySnapshot() {
     if (!connected || capabilityChars == nullptr) {
-        return;
+        return false;
     }
 
+    bool definitionsSent = true;
     capabilityChars->setValue("{\"snapshot\":\"begin\",\"scope\":\"system\"}");
     capabilityChars->notify();
     for (const Capability* entry : CapabilityRegistry::all()) {
         const Capability& capability = *entry;
         if (CapabilityRegistry::scope(capability) != "system") continue;
 
-        capabilityChars->setValue(
-            CapabilityRegistry::definitionJson(capability));
-        capabilityChars->notify();
+        definitionsSent =
+            publishCapabilityDefinition(capabilityChars, capability) &&
+            definitionsSent;
         delay(100);
     }
-    capabilityChars->setValue(
-        "{\"definitions_complete\":true,\"scope\":\"system\"}");
-    capabilityChars->notify();
+    if (definitionsSent) {
+        capabilityChars->setValue(
+            "{\"definitions_complete\":true,\"scope\":\"system\"}");
+        capabilityChars->notify();
+    }
 
     const String activeModule = CapabilityRegistry::activeModule();
     JsonDocument marker;
@@ -75,20 +181,23 @@ void BLEEngine::publishCapabilitySnapshot() {
         const Capability& capability = *entry;
         if (CapabilityRegistry::scope(capability) != "module") continue;
 
-        capabilityChars->setValue(
-            CapabilityRegistry::definitionJson(capability));
-        capabilityChars->notify();
+        definitionsSent =
+            publishCapabilityDefinition(capabilityChars, capability) &&
+            definitionsSent;
         delay(100);
     }
 
-    marker.clear();
-    marker["definitions_complete"] = true;
-    marker["scope"] = "module";
-    marker["module"] = activeModule;
-    markerJson = "";
-    serializeJson(marker, markerJson);
-    capabilityChars->setValue(markerJson);
-    capabilityChars->notify();
+    if (definitionsSent) {
+        marker.clear();
+        marker["definitions_complete"] = true;
+        marker["scope"] = "module";
+        marker["module"] = activeModule;
+        markerJson = "";
+        serializeJson(marker, markerJson);
+        capabilityChars->setValue(markerJson);
+        capabilityChars->notify();
+    }
+    return definitionsSent;
 }
 
 void BLEEngine::reportCapability(const Capability& capability) {

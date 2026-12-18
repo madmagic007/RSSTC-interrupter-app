@@ -13,6 +13,7 @@ import androidx.lifecycle.AndroidViewModel;
 import me.madmagic.rsstcinterrupterapp.controlEntries.ControlEntry;
 import me.madmagic.rsstcinterrupterapp.telemetryValues.TelemetryEntry;
 import org.json.JSONException;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -43,6 +44,8 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
     private final List<TelemetryEntry> telemetryEntries = new ArrayList<>();
     private final Map<String, ControlEntry> stagedCapabilities = new LinkedHashMap<>();
     private final List<ControlEntry> stagedCapabilityEntries = new ArrayList<>();
+    private final Map<String, PendingEnumOptions> pendingEnumOptions =
+            new LinkedHashMap<>();
     private final Map<String, TelemetryEntry> stagedTelemetry = new LinkedHashMap<>();
     private final List<TelemetryEntry> stagedTelemetryEntries = new ArrayList<>();
     private String stagedCapabilityModule;
@@ -54,6 +57,19 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
     private volatile boolean connected;
     private boolean capabilityDefinitionsComplete;
     private boolean telemetryDefinitionsComplete;
+
+    private static final class PendingEnumOptions {
+        final JSONObject definition;
+        final JSONArray[] chunks;
+        final int expectedOptionCount;
+
+        PendingEnumOptions(JSONObject definition, int chunkCount,
+                           int expectedOptionCount) {
+            this.definition = definition;
+            this.chunks = new JSONArray[chunkCount];
+            this.expectedOptionCount = expectedOptionCount;
+        }
+    }
 
     public BLEViewModel(@NonNull Application application) {
         super(application);
@@ -114,6 +130,10 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
         mainHandler.post(() -> {
             if (BLEManager.CAPS_DEFS_UUID.equals(uuid)) {
                 if (data.optBoolean("definitions_complete")) {
+                    if (!pendingEnumOptions.isEmpty()) {
+                        Log.e("BLE", "Capability snapshot ended with incomplete enum options");
+                        return;
+                    }
                     if ("module".equals(data.optString("scope"))) {
                         String module = data.optString("module", "");
                         if (module.equals(stagedCapabilityModule)) {
@@ -138,30 +158,23 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
                 }
                 if ("begin".equals(data.optString("snapshot")) &&
                         "system".equals(data.optString("scope"))) {
+                    pendingEnumOptions.clear();
                     setActiveModule(null);
                     capabilityDefinitionsComplete = false;
                     telemetryDefinitionsComplete = false;
                     return;
                 }
 
-                try {
-                    ControlEntry capability = ControlEntry.create(data);
-                    if (capability == null) return;
-
-                    if ("module".equals(capability.scope)) {
-                        if (stagedCapabilityModule == null ||
-                                !stagedCapabilityModule.equals(capability.module)) return;
-                        stagedCapabilities.put(capability.id, capability);
-                        stagedCapabilityEntries.add(capability);
-                    } else {
-                        putCapability(capability);
-                        UiListener listener = uiListener;
-                        if (listener != null) listener.onCapabilitiesChanged();
-                    }
-                } catch (JSONException e) {
-                    Log.e("BLE", "Failed to parse capability definition", e);
+                if (data.optBoolean("enum_options_chunk")) {
+                    appendEnumOptionsChunk(data);
                     return;
                 }
+                if (data.optBoolean("options_chunked")) {
+                    beginEnumOptionsTransfer(data);
+                    return;
+                }
+
+                processCapabilityDefinition(data);
             } else if (BLEManager.DEVICE_REPOTS_UUID.equals(uuid)) {
                 String id = data.optString("id", data.optString("name"));
                 ControlEntry capability = capabilities.get(id);
@@ -238,6 +251,86 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
             }
 
         });
+    }
+
+    private void beginEnumOptionsTransfer(JSONObject definition) {
+        String id = definition.optString("id", "");
+        int chunkCount = definition.optInt("chunk_count", 0);
+        int optionCount = definition.optInt("option_count", -1);
+        if (id.isEmpty() || chunkCount <= 0 || optionCount <= 0 ||
+                chunkCount > optionCount) {
+            Log.e("BLE", "Invalid chunked enum definition metadata");
+            return;
+        }
+        pendingEnumOptions.put(
+                id, new PendingEnumOptions(definition, chunkCount, optionCount));
+    }
+
+    private void appendEnumOptionsChunk(JSONObject chunk) {
+        String id = chunk.optString("id", "");
+        PendingEnumOptions transfer = pendingEnumOptions.get(id);
+        int chunkIndex = chunk.optInt("chunk_index", -1);
+        int chunkCount = chunk.optInt("chunk_count", 0);
+        JSONArray options = chunk.optJSONArray("options");
+        if (transfer == null || chunkIndex < 0 ||
+                chunkIndex >= transfer.chunks.length ||
+                chunkCount != transfer.chunks.length || options == null ||
+                transfer.chunks[chunkIndex] != null) {
+            Log.e("BLE", "Rejected invalid or duplicate enum options chunk for " + id);
+            return;
+        }
+
+        for (int i = 0; i < options.length(); i++) {
+            if (!(options.opt(i) instanceof String)) {
+                Log.e("BLE", "Rejected non-string enum option in chunk for " + id);
+                return;
+            }
+        }
+        transfer.chunks[chunkIndex] = options;
+        for (JSONArray receivedChunk : transfer.chunks) {
+            if (receivedChunk == null) return;
+        }
+
+        JSONArray completeOptions = new JSONArray();
+        for (JSONArray receivedChunk : transfer.chunks) {
+            for (int i = 0; i < receivedChunk.length(); i++) {
+                completeOptions.put(receivedChunk.opt(i));
+            }
+        }
+        pendingEnumOptions.remove(id);
+        if (completeOptions.length() != transfer.expectedOptionCount) {
+            Log.e("BLE", "Enum option count mismatch for " + id);
+            return;
+        }
+
+        try {
+            transfer.definition.remove("options_chunked");
+            transfer.definition.remove("option_count");
+            transfer.definition.put("options", completeOptions);
+            processCapabilityDefinition(transfer.definition);
+        } catch (JSONException e) {
+            Log.e("BLE", "Failed to assemble enum definition for " + id, e);
+        }
+    }
+
+    private void processCapabilityDefinition(JSONObject data) {
+        try {
+            ControlEntry capability = ControlEntry.create(data);
+            if (capability == null) return;
+
+            if ("module".equals(capability.scope)) {
+                if (stagedCapabilityModule == null ||
+                        !stagedCapabilityModule.equals(capability.module)) return;
+                stagedCapabilities.put(capability.id, capability);
+                stagedCapabilityEntries.add(capability);
+            } else {
+                putCapability(capability);
+                UiListener listener = uiListener;
+                if (listener != null) listener.onCapabilitiesChanged();
+            }
+        } catch (JSONException e) {
+            Log.e("BLE", "Failed to parse capability definition", e);
+        }
     }
 
     private void putCapability(ControlEntry entry) {
@@ -326,6 +419,7 @@ public class BLEViewModel extends AndroidViewModel implements BLEManager.Listene
                 telemetryEntries.clear();
                 stagedCapabilities.clear();
                 stagedCapabilityEntries.clear();
+                pendingEnumOptions.clear();
                 stagedTelemetry.clear();
                 stagedTelemetryEntries.clear();
                 stagedCapabilityModule = null;

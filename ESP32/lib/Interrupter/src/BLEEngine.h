@@ -61,7 +61,7 @@ class BLEEngine {
         static inline BLECharacteristic* telemetryDefinitionsChars = nullptr;
         static inline BLECharacteristic* telemetryUpdatesChars = nullptr;
 
-        static void publishCapabilitySnapshot();
+        static bool publishCapabilitySnapshot();
         static void publishTelemetrySnapshot();
 
         friend class ServerCallbacks;

@@ -9,11 +9,12 @@ public:
 
     bool setOptions(const std::vector<String>& options);
     bool validate(uint32_t candidate) const override;
-    const std::vector<String>* enumOptions() const;
+    const std::vector<String>* enumOptions() const override;
 
 protected:
     CapabilityType type() const override;
-    void writeParams(JsonDocument& document) const override;
+    void writeParams(JsonDocument& document,
+                     bool includeEnumOptions = true) const override;
 
 private:
     std::vector<String> values;

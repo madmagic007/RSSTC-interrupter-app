@@ -18,8 +18,9 @@ CapabilityType NumberCapability::type() const {
     return CapabilityType::Number;
 }
 
-void NumberCapability::writeParams(JsonDocument& document) const {
-    Capability::writeParams(document);
+void NumberCapability::writeParams(JsonDocument& document,
+                                   bool includeEnumOptions) const {
+    Capability::writeParams(document, includeEnumOptions);
     document["min"] = min;
     document["max"] = max;
     document["decimals"] = decimals;

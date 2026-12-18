@@ -32,5 +32,6 @@ public:
 protected:
     uint32_t normalizeValue(uint32_t candidate) const override;
     CapabilityType type() const override;
-    void writeParams(JsonDocument& document) const override;
+    void writeParams(JsonDocument& document,
+                     bool includeEnumOptions = true) const override;
 };
