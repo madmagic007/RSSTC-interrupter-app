@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-midi2drsstc.py - convert a MIDI file into a ToneDataEntry array for a
-3 channel polyphonic DRSSTC interrupter.
+Convert MIDI files into binary .tsq tracks for the 3-channel interrupter.
 
-    typedef struct { u32_t usSinceLast; u8_t channel; u16_t freq; } ToneDataEntry;
+Examples:
+    python midiconvert.py song.mid
+    python midiconvert.py song.mid --file tracks/song.tsq
+    python midiconvert.py songs/ --dir ESP32/data
+    python midiconvert.py song.mid --transpose -12
 
-Usage:
-    pip install mido
-    python midi2drsstc.py song.mid                 # prints to stdout
-    python midi2drsstc.py song.mid -o song.inc     # writes to file
-    python midi2drsstc.py song.mid --name mySong --transpose -12
+Without --file or --dir, a save dialog asks for a .tsq file (one input) or
+destination directory (multiple inputs). The last destination directory is
+remembered in the user's XDG config directory.
 
 Timing:
     default      usSinceLast = delay BEFORE this entry runs (since previous entry)
@@ -19,7 +20,9 @@ import argparse
 import math
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 
 import mido
@@ -194,13 +197,130 @@ def unique_name(path, used):
     return name
 
 
+def last_output_directory():
+    config_home = os.environ.get(
+        "XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
+    config_path = os.path.join(config_home, "midiconvert", "last_directory")
+    try:
+        with open(config_path, encoding="utf-8") as config_file:
+            directory = config_file.read().strip()
+    except FileNotFoundError:
+        return os.path.expanduser("~")
+    return directory if os.path.isdir(directory) else os.path.expanduser("~")
+
+
+def remember_output_directory(directory):
+    config_home = os.environ.get(
+        "XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
+    config_directory = os.path.join(config_home, "midiconvert")
+    os.makedirs(config_directory, exist_ok=True)
+    config_path = os.path.join(config_directory, "last_directory")
+    with open(config_path, "w", encoding="utf-8") as config_file:
+        config_file.write(os.path.abspath(directory) + "\n")
+
+
+def choose_output_destination(inputs):
+    initial_directory = last_output_directory()
+    is_file = len(inputs) == 1
+    title = "Save converted track" if is_file else "Choose track output directory"
+    initial_file = os.path.join(
+        initial_directory, unique_name(inputs[0], set()) + TRACK_EXT)
+
+    if sys.platform == "linux":
+        zenity = shutil.which("zenity")
+        if zenity:
+            command = [zenity, "--file-selection", f"--title={title}"]
+            if is_file:
+                command.extend([
+                    "--save",
+                    "--confirm-overwrite",
+                    f"--filename={initial_file}",
+                    "--file-filter=Track files | *.tsq",
+                ])
+            else:
+                command.extend([
+                    "--directory",
+                    f"--filename={initial_directory}{os.sep}",
+                ])
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode == 0:
+                return ("file" if is_file else "dir", result.stdout.strip())
+            if result.returncode == 1:
+                return None
+            raise RuntimeError(
+                f"Could not open the Zenity save dialog: {result.stderr.strip()}")
+
+        kdialog = shutil.which("kdialog")
+        if kdialog:
+            if is_file:
+                command = [
+                    kdialog, "--getsavefilename", initial_file, "*.tsq",
+                    "--title", title,
+                ]
+            else:
+                command = [
+                    kdialog, "--getexistingdirectory", initial_directory,
+                    "--title", title,
+                ]
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode == 0:
+                return ("file" if is_file else "dir", result.stdout.strip())
+            if result.returncode == 1:
+                return None
+            raise RuntimeError(
+                f"Could not open the KDE save dialog: {result.stderr.strip()}")
+
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except ImportError as error:
+        raise RuntimeError(
+            "A graphical save dialog requires tkinter; install python3-tk "
+            "or specify --file/-f or --dir/-d.") from error
+
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        if is_file:
+            destination = filedialog.asksaveasfilename(
+                parent=root,
+                title=title,
+                initialdir=initial_directory,
+                initialfile=os.path.basename(initial_file),
+                defaultextension=TRACK_EXT,
+                filetypes=[("Track files", "*.tsq"), ("All files", "*")])
+            return ("file", destination) if destination else None
+
+        destination = filedialog.askdirectory(
+            parent=root,
+            title=title,
+            initialdir=initial_directory,
+            mustexist=False)
+        return ("dir", destination) if destination else None
+    except tk.TclError as error:
+        raise RuntimeError(
+            "Could not open a graphical save dialog; specify --file/-f "
+            "or --dir/-d when running without a desktop session.") from error
+    finally:
+        if root is not None:
+            root.destroy()
+
+
+def with_track_extension(path):
+    return path if path.lower().endswith(TRACK_EXT) else path + TRACK_EXT
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("midi", nargs="+", help="MIDI file(s) and/or folder(s) containing .mid files")
-    p.add_argument("--bin-dir", help="write one binary track file (.tsq) per MIDI into this folder "
-                                     "(e.g. your PlatformIO 'data' folder) instead of C text")
-    p.add_argument("-o", "--output", help="write C text to file instead of stdout")
-    p.add_argument("--name", default="sequence", help="C array name (default: sequence)")
+    output_group = p.add_mutually_exclusive_group()
+    output_group.add_argument(
+        "-f", "--file", dest="output_file",
+        help="write one binary .tsq track to this file (requires one input MIDI)")
+    output_group.add_argument(
+        "-d", "--dir", dest="output_dir",
+        help="write one binary .tsq track per MIDI into this directory")
     p.add_argument("--transpose", type=int, default=0, help="transpose in semitones")
     p.add_argument("--out-of-range", choices=["fold", "drop"], default="fold",
                    help="notes outside 16-1000Hz: shift by octaves (fold) or skip (drop)")
@@ -223,44 +343,49 @@ def main():
     if not inputs:
         p.error("no MIDI files found")
 
-    if args.bin_dir:
-        os.makedirs(args.bin_dir, exist_ok=True)
+    if args.output_file and len(inputs) != 1:
+        p.error("--file/-f requires exactly one input MIDI; use --dir/-d for multiple inputs")
+
+    output_kind = "file" if args.output_file else "dir" if args.output_dir else None
+    output_destination = args.output_file or args.output_dir
+    if output_destination is None:
+        try:
+            selected_destination = choose_output_destination(inputs)
+        except RuntimeError as error:
+            p.error(str(error))
+        if selected_destination is None:
+            return
+        output_kind, output_destination = selected_destination
+
+    if output_kind == "dir":
+        os.makedirs(output_destination, exist_ok=True)
         used = set()
-        for path in inputs:
-            events, dropped, stolen = midi_to_events(path, args)
-            entries = to_entries(events, args.delay_after, args.min_delay)
-            out = os.path.join(args.bin_dir, unique_name(path, used) + TRACK_EXT)
-            write_track(out, entries)
-            secs = sum(e[0] for e in entries) / 1e6
-            print(f"{out}: {len(entries)} entries, {secs:.1f}s, {os.path.getsize(out)} bytes, "
-                  f"{dropped} dropped, {stolen} stolen")
-        return
-
-    if len(inputs) != 1:
-        p.error("several inputs need --bin-dir")
-    args.midi = inputs[0]
-
-    events, dropped, stolen = midi_to_events(args.midi, args)
-    entries = to_entries(events, args.delay_after, args.min_delay)
-
-    lines = [
-        f"// generated from {args.midi}",
-        f"// {len(entries)} entries, {dropped} notes dropped, {stolen} voices stolen",
-        f"static ToneDataEntry {args.name}[] = {{",
-    ]
-    lines += [f"    {{{us}, {ch}, {f}}}," for us, ch, f in entries]
-    lines.append("};")
-    text = "\n".join(lines) + "\n"
-
-    if args.output:
-        with open(args.output, "w") as fh:
-            fh.write(text)
-        print(f"wrote {len(entries)} entries to {args.output}", file=sys.stderr)
     else:
-        sys.stdout.write(text)
+        output_destination = with_track_extension(output_destination)
+        output_directory = os.path.dirname(os.path.abspath(output_destination))
+        os.makedirs(output_directory, exist_ok=True)
+        used = None
 
-    if dropped or stolen:
-        print(f"note: {dropped} notes dropped, {stolen} voices stolen (more than 3 simultaneous notes)",
+    for path in inputs:
+        events, dropped, stolen = midi_to_events(path, args)
+        entries = to_entries(events, args.delay_after, args.min_delay)
+        if output_kind == "dir":
+            output_path = os.path.join(
+                output_destination, unique_name(path, used) + TRACK_EXT)
+        else:
+            output_path = output_destination
+        write_track(output_path, entries)
+        secs = sum(entry[0] for entry in entries) / 1e6
+        print(f"{output_path}: {len(entries)} entries, {secs:.1f}s, "
+              f"{os.path.getsize(output_path)} bytes, "
+              f"{dropped} dropped, {stolen} stolen")
+
+    try:
+        remember_output_directory(
+            output_destination if output_kind == "dir"
+            else os.path.dirname(os.path.abspath(output_destination)))
+    except OSError as error:
+        print(f"warning: could not remember output directory: {error}",
               file=sys.stderr)
 
 

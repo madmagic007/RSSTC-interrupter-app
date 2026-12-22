@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Convert MIDI to interrupter track
+Comment=Convert MIDI files into ESP32 .tsq tracks
+TryExec=/bin/bash
+Exec=/bin/bash "/home/madmagic/Documents/coding/combos/RSSTC interrupter app/midiconvert.sh" %F
+Path=/home/madmagic/Documents/coding/combos/RSSTC interrupter app
+Icon=audio-midi
+Terminal=true
+StartupNotify=false
+MimeType=audio/midi;audio/x-midi;

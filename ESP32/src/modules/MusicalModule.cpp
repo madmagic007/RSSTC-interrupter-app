@@ -30,7 +30,7 @@ static void onPauseResume(const Capability& capability, void* context);
 static void onStop(const Capability& capability, void* context);
 
 static EnumCapability selectedTrackCapability("Track");
-static NumberCapability onTimeCapability("On time", 100, 10, 100, &TonePlayer::setOnTimeUs);
+static NumberCapability onTimeCapability("On time", 50, 10, 200, &TonePlayer::setOnTimeUs);
 static NumberCapability deadTimeCapability("Dead time", 300, 5, 500, &TonePlayer::setDeadTimeUs);
 static StringTelemetry trackLoadedTelemetry("Track loaded");
 static BooleanTelemetry playbackTelemetry("Playing");
